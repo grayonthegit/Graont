@@ -447,16 +447,16 @@ local Library = {
     Scheme = {
         -- Light theme, aligned with the reference mockup: near-white surfaces,
         -- pink accent, blue secondary, dark slate text.
-        BackgroundColor = Color3.fromRGB(247, 248, 250),
+        BackgroundColor = Color3.fromRGB(232, 236, 243),
         MainColor = Color3.fromRGB(255, 255, 255),
-        AccentColor = Color3.fromRGB(232, 56, 143),
-        OutlineColor = Color3.fromRGB(226, 229, 235),
-        FontColor = Color3.fromRGB(43, 48, 64),
+        AccentColor = Color3.fromRGB(255, 46, 139),
+        OutlineColor = Color3.fromRGB(215, 221, 231),
+        FontColor = Color3.fromRGB(31, 37, 50),
         Font = Font.fromEnum(Enum.Font.Code),
 
         RedColor = Color3.fromRGB(225, 60, 70),
         DestructiveColor = Color3.fromRGB(214, 48, 60),
-        DarkColor = Color3.fromRGB(43, 48, 64),
+        DarkColor = Color3.fromRGB(31, 37, 50),
         WhiteColor = Color3.new(1, 1, 1),
     },
 
@@ -5296,20 +5296,27 @@ do
             Switch.BackgroundTransparency = Toggle.Disabled and 0.75 or 0
             SwitchStroke.Transparency = Toggle.Disabled and 0.75 or 0
 
-            Switch.BackgroundColor3 = Toggle.Value and Library.Scheme.AccentColor or Library.Scheme.MainColor
-            SwitchStroke.Color = Toggle.Value and Library.Scheme.AccentColor or Library.Scheme.OutlineColor
+            local TrackOff = Library.IsLightTheme and Color3.fromRGB(211, 217, 226) or Library.Scheme.MainColor
+            local LineOff = Library.IsLightTheme and Color3.fromRGB(201, 209, 220) or Library.Scheme.OutlineColor
 
-            Library.Registry[Switch].BackgroundColor3 = Toggle.Value and "AccentColor" or "MainColor"
-            Library.Registry[SwitchStroke].Color = Toggle.Value and "AccentColor" or "OutlineColor"
+            Switch.BackgroundColor3 = Toggle.Value and Library.Scheme.AccentColor or TrackOff
+            SwitchStroke.Color = Toggle.Value and Library.Scheme.AccentColor or LineOff
+
+            Library.Registry[Switch].BackgroundColor3 = function()
+                return Toggle.Value and Library.Scheme.AccentColor or TrackOff
+            end
+            Library.Registry[SwitchStroke].Color = function()
+                return Toggle.Value and Library.Scheme.AccentColor or LineOff
+            end
 
             if Toggle.Disabled then
                 Label.TextTransparency = 0.8
                 Ball.AnchorPoint = Vector2.new(Offset, 0)
                 Ball.Position = UDim2.fromScale(Offset, 0)
 
-                Ball.BackgroundColor3 = Library:GetDarkerColor(Library.Scheme.FontColor)
+                Ball.BackgroundColor3 = Library.IsLightTheme and Color3.fromRGB(255, 255, 255) or Library:GetDarkerColor(Library.Scheme.FontColor)
                 Library.Registry[Ball].BackgroundColor3 = function()
-                    return Library:GetDarkerColor(Library.Scheme.FontColor)
+                    return Library.IsLightTheme and Color3.fromRGB(255, 255, 255) or Library:GetDarkerColor(Library.Scheme.FontColor)
                 end
 
                 return
@@ -5323,8 +5330,10 @@ do
                 Position = UDim2.fromScale(Offset, 0),
             }):Play()
 
-            Ball.BackgroundColor3 = Library.Scheme.FontColor
-            Library.Registry[Ball].BackgroundColor3 = "FontColor"
+            Ball.BackgroundColor3 = Library.IsLightTheme and Color3.fromRGB(255, 255, 255) or Library.Scheme.FontColor
+            Library.Registry[Ball].BackgroundColor3 = function()
+                return Library.IsLightTheme and Color3.fromRGB(255, 255, 255) or Library.Scheme.FontColor
+            end
         end
 
         function Toggle:OnChanged(Func)
@@ -5752,12 +5761,14 @@ do
             Size = UDim2.fromScale(1, 1),
             Text = "",
             TextSize = 14,
+            TextColor3 = Library.IsLightTheme and Color3.fromRGB(31, 37, 50) or Color3.new(1, 1, 1),
             ZIndex = 2,
             Parent = Bar,
         })
         New("UIStroke", {
             ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual,
             Color = "DarkColor",
+            Transparency = Library.IsLightTheme and 0.65 or 0,
             LineJoinMode = Enum.LineJoinMode.Miter,
             Parent = DisplayLabel,
         })
@@ -5784,6 +5795,7 @@ do
 
         local Fill = New("Frame", {
             BackgroundColor3 = "AccentColor",
+            BackgroundTransparency = Library.IsLightTheme and 0.72 or 0,
             Size = UDim2.fromScale(0.5, 1),
             Parent = Bar,
         })
@@ -8679,6 +8691,10 @@ function Library:CreateWindow(WindowInfo)
                 Text = "",
                 Parent = Tabs,
             })
+            New("UICorner", {
+                CornerRadius = UDim.new(0, 6),
+                Parent = TabButton,
+            })
             local ButtonPadding = New("UIPadding", {
                 PaddingBottom = UDim.new(0, IsCompact and 6 or 11),
                 PaddingLeft = UDim.new(0, IsCompact and 6 or 12),
@@ -8850,7 +8866,7 @@ function Library:CreateWindow(WindowInfo)
                 BackgroundTransparency = 1,
                 Size = UDim2.new(1, -4, 0, 14),
                 Text = "",
-                TextColor3 = Color3.fromRGB(255, 50, 50),
+                TextColor3 = Library.IsLightTheme and Color3.fromRGB(180, 35, 47) or Color3.fromRGB(255, 50, 50),
                 TextSize = 14,
                 TextXAlignment = Enum.TextXAlignment.Left,
                 Parent = WarningBoxScrollingFrame,
@@ -8858,7 +8874,7 @@ function Library:CreateWindow(WindowInfo)
 
             WarningStroke = New("UIStroke", {
                 ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual,
-                Color = Color3.fromRGB(169, 0, 0),
+                Color = Library.IsLightTheme and Color3.fromRGB(243, 185, 192) or Color3.fromRGB(169, 0, 0),
                 LineJoinMode = Enum.LineJoinMode.Miter,
                 Parent = WarningTitle,
             })
@@ -8928,17 +8944,17 @@ function Library:CreateWindow(WindowInfo)
             Tab:Resize(true)
 
             WarningBox.BackgroundColor3 = Tab.WarningBox.IsNormal == true and Library.Scheme.BackgroundColor
-                or Color3.fromRGB(127, 0, 0)
+                or (Library.IsLightTheme and Color3.fromRGB(253, 236, 238) or Color3.fromRGB(127, 0, 0))
 
             WarningBoxShadowOutline.Color = Tab.WarningBox.IsNormal == true and Library.Scheme.DarkColor
-                or Color3.fromRGB(85, 0, 0)
+                or (Library.IsLightTheme and Color3.fromRGB(249, 214, 218) or Color3.fromRGB(85, 0, 0))
             WarningBoxOutline.Color = Tab.WarningBox.IsNormal == true and Library.Scheme.OutlineColor
-                or Color3.fromRGB(255, 50, 50)
+                or (Library.IsLightTheme and Color3.fromRGB(243, 185, 192) or Color3.fromRGB(255, 50, 50))
 
             WarningTitle.TextColor3 = Tab.WarningBox.IsNormal == true and Library.Scheme.FontColor
-                or Color3.fromRGB(255, 50, 50)
+                or (Library.IsLightTheme and Color3.fromRGB(180, 35, 47) or Color3.fromRGB(255, 50, 50))
             WarningStroke.Color = Tab.WarningBox.IsNormal == true and Library.Scheme.OutlineColor
-                or Color3.fromRGB(169, 0, 0)
+                or (Library.IsLightTheme and Color3.fromRGB(243, 185, 192) or Color3.fromRGB(169, 0, 0))
 
             if not Library.Registry[WarningBox] then
                 Library:AddToRegistry(WarningBox, {})
@@ -8957,23 +8973,23 @@ function Library:CreateWindow(WindowInfo)
             end
 
             Library.Registry[WarningBox].BackgroundColor3 = function()
-                return Tab.WarningBox.IsNormal == true and Library.Scheme.BackgroundColor or Color3.fromRGB(127, 0, 0)
+                return Tab.WarningBox.IsNormal == true and Library.Scheme.BackgroundColor or (Library.IsLightTheme and Color3.fromRGB(253, 236, 238) or Color3.fromRGB(127, 0, 0))
             end
 
             Library.Registry[WarningBoxShadowOutline].Color = function()
-                return Tab.WarningBox.IsNormal == true and Library.Scheme.DarkColor or Color3.fromRGB(85, 0, 0)
+                return Tab.WarningBox.IsNormal == true and Library.Scheme.DarkColor or (Library.IsLightTheme and Color3.fromRGB(249, 214, 218) or Color3.fromRGB(85, 0, 0))
             end
 
             Library.Registry[WarningBoxOutline].Color = function()
-                return Tab.WarningBox.IsNormal == true and Library.Scheme.OutlineColor or Color3.fromRGB(255, 50, 50)
+                return Tab.WarningBox.IsNormal == true and Library.Scheme.OutlineColor or (Library.IsLightTheme and Color3.fromRGB(243, 185, 192) or Color3.fromRGB(255, 50, 50))
             end
 
             Library.Registry[WarningTitle].TextColor3 = function()
-                return Tab.WarningBox.IsNormal == true and Library.Scheme.FontColor or Color3.fromRGB(255, 50, 50)
+                return Tab.WarningBox.IsNormal == true and Library.Scheme.FontColor or (Library.IsLightTheme and Color3.fromRGB(180, 35, 47) or Color3.fromRGB(255, 50, 50))
             end
 
             Library.Registry[WarningStroke].Color = function()
-                return Tab.WarningBox.IsNormal == true and Library.Scheme.OutlineColor or Color3.fromRGB(169, 0, 0)
+                return Tab.WarningBox.IsNormal == true and Library.Scheme.OutlineColor or (Library.IsLightTheme and Color3.fromRGB(243, 185, 192) or Color3.fromRGB(169, 0, 0))
             end
         end
 
@@ -9485,9 +9501,16 @@ function Library:CreateWindow(WindowInfo)
                 Library.ActiveTab:Hide()
             end
 
-            TweenService:Create(TabButton, Library.TweenInfo, {
-                BackgroundTransparency = 0,
-            }):Play()
+            if Library.IsLightTheme then
+                TabButton.BackgroundColor3 = Library.Scheme.AccentColor
+                TweenService:Create(TabButton, Library.TweenInfo, {
+                    BackgroundTransparency = 0.9,
+                }):Play()
+            else
+                TweenService:Create(TabButton, Library.TweenInfo, {
+                    BackgroundTransparency = 0,
+                }):Play()
+            end
             TweenService:Create(TabLabel, Library.TweenInfo, {
                 TextTransparency = 0,
             }):Play()
@@ -9635,6 +9658,10 @@ function Library:CreateWindow(WindowInfo)
                 Size = UDim2.new(1, 0, 0, 40),
                 Text = "",
                 Parent = Tabs,
+            })
+            New("UICorner", {
+                CornerRadius = UDim.new(0, 6),
+                Parent = TabButton,
             })
             local ButtonPadding = New("UIPadding", {
                 PaddingBottom = UDim.new(0, IsCompact and 6 or 11),
@@ -9816,9 +9843,16 @@ function Library:CreateWindow(WindowInfo)
                 Library.ActiveTab:Hide()
             end
 
-            TweenService:Create(TabButton, Library.TweenInfo, {
-                BackgroundTransparency = 0,
-            }):Play()
+            if Library.IsLightTheme then
+                TabButton.BackgroundColor3 = Library.Scheme.AccentColor
+                TweenService:Create(TabButton, Library.TweenInfo, {
+                    BackgroundTransparency = 0.9,
+                }):Play()
+            else
+                TweenService:Create(TabButton, Library.TweenInfo, {
+                    BackgroundTransparency = 0,
+                }):Play()
+            end
             TweenService:Create(TabLabel, Library.TweenInfo, {
                 TextTransparency = 0,
             }):Play()
@@ -14761,7 +14795,7 @@ Library = BundledUI()
 MoreLifeInstance.Library=Library
 MoreLifeInstance.Loading=false
 Library.ScreenGui:SetAttribute("MoreLifeMenu",true)
-Library.ScreenGui:SetAttribute("MoreLifeBuild","MoreLife v2.1.0-theme")
+Library.ScreenGui:SetAttribute("MoreLifeBuild","MoreLife v2.1.1-theme")
 if MoreLifeStartupLock then
     MoreLifeStartupLock:SetAttribute("Loading",false)
     local menu=Instance.new("ObjectValue")
@@ -16870,7 +16904,7 @@ end -- for unloaded miscellaneous
 
 local ConfigTab=Window:AddTab({Name="Settings"})
 local cleanSettings=ConfigTab:AddLeftGroupbox("Menu")
-cleanSettings:AddLabel("MoreLife v2.1.0-theme",true)
+cleanSettings:AddLabel("MoreLife v2.1.1-theme",true)
 cleanSettings:AddToggle("HideGuiToggle",{Text="Hide on load",Default=false})
 local LoadLocalProfile = InstallLocalProfiles(Library, ConfigTab)
 
