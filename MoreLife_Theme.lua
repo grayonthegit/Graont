@@ -443,20 +443,20 @@ local Library = {
     DPIScale = 1,
     CornerRadius = 4,
 
-    IsLightTheme = true,
+    IsLightTheme = false,
     Scheme = {
-        -- Light theme, aligned with the reference mockup: near-white surfaces,
-        -- pink accent, blue secondary, dark slate text.
-        BackgroundColor = Color3.fromRGB(232, 236, 243),
-        MainColor = Color3.fromRGB(255, 255, 255),
+        -- Dark gradient theme: the window paints a purple -> magenta -> orange backdrop,
+        -- so surfaces stay translucent dark and text goes light.
+        BackgroundColor = Color3.fromRGB(36, 17, 65),
+        MainColor = Color3.fromRGB(42, 20, 74),
         AccentColor = Color3.fromRGB(255, 46, 139),
-        OutlineColor = Color3.fromRGB(215, 221, 231),
-        FontColor = Color3.fromRGB(31, 37, 50),
+        OutlineColor = Color3.fromRGB(74, 46, 110),
+        FontColor = Color3.fromRGB(237, 233, 246),
         Font = Font.fromEnum(Enum.Font.Code),
 
-        RedColor = Color3.fromRGB(225, 60, 70),
-        DestructiveColor = Color3.fromRGB(214, 48, 60),
-        DarkColor = Color3.fromRGB(31, 37, 50),
+        RedColor = Color3.fromRGB(255, 90, 100),
+        DestructiveColor = Color3.fromRGB(220, 48, 60),
+        DarkColor = Color3.fromRGB(16, 8, 30),
         WhiteColor = Color3.new(1, 1, 1),
     },
 
@@ -8162,15 +8162,25 @@ function Library:CreateWindow(WindowInfo)
         Library.KeybindFrame.Visible = false
 
         MainFrame = New("TextButton", {
-            BackgroundColor3 = function()
-                return Library:GetBetterColor(Library.Scheme.BackgroundColor, -1)
-            end,
+            -- White base so the gradient colours come out exactly as authored.
+            BackgroundColor3 = Color3.new(1, 1, 1),
+            AutoButtonColor = false,
             Name = "Main",
             Text = "",
             Position = WindowInfo.Position,
             Size = WindowInfo.Size,
             Visible = false,
             Parent = ScreenGui,
+        })
+        New("UIGradient", {
+            Color = ColorSequence.new{
+                ColorSequenceKeypoint.new(0, Color3.fromRGB(38, 16, 66)),
+                ColorSequenceKeypoint.new(0.45, Color3.fromRGB(74, 28, 116)),
+                ColorSequenceKeypoint.new(0.76, Color3.fromRGB(146, 44, 126)),
+                ColorSequenceKeypoint.new(1, Color3.fromRGB(205, 96, 48)),
+            },
+            Rotation = 125,
+            Parent = MainFrame,
         })
         table.insert(
             Library.Corners,
@@ -8479,6 +8489,7 @@ function Library:CreateWindow(WindowInfo)
         Tabs = New("ScrollingFrame", {
             AutomaticCanvasSize = Enum.AutomaticSize.Y,
             BackgroundColor3 = "BackgroundColor",
+            BackgroundTransparency = 0.45,
             CanvasSize = UDim2.fromScale(0, 0),
             Position = UDim2.fromOffset(0, 49),
             ScrollBarThickness = 0,
@@ -8496,6 +8507,7 @@ function Library:CreateWindow(WindowInfo)
                 return Library:GetBetterColor(Library.Scheme.BackgroundColor, 1)
             end,
             Name = "Container",
+            BackgroundTransparency = 0.85,
             Position = UDim2.new(1, 0, 0, 49),
             Size = UDim2.new(1, -InitialLeftWidth - 1, 1, -70),
             Parent = MainFrame,
@@ -14795,7 +14807,7 @@ Library = BundledUI()
 MoreLifeInstance.Library=Library
 MoreLifeInstance.Loading=false
 Library.ScreenGui:SetAttribute("MoreLifeMenu",true)
-Library.ScreenGui:SetAttribute("MoreLifeBuild","MoreLife v2.1.1-theme")
+Library.ScreenGui:SetAttribute("MoreLifeBuild","MoreLife v2.2.0-gradient")
 if MoreLifeStartupLock then
     MoreLifeStartupLock:SetAttribute("Loading",false)
     local menu=Instance.new("ObjectValue")
@@ -16904,7 +16916,7 @@ end -- for unloaded miscellaneous
 
 local ConfigTab=Window:AddTab({Name="Settings"})
 local cleanSettings=ConfigTab:AddLeftGroupbox("Menu")
-cleanSettings:AddLabel("MoreLife v2.1.1-theme",true)
+cleanSettings:AddLabel("MoreLife v2.2.0-gradient",true)
 cleanSettings:AddToggle("HideGuiToggle",{Text="Hide on load",Default=false})
 local LoadLocalProfile = InstallLocalProfiles(Library, ConfigTab)
 
