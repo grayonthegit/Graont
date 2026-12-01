@@ -8179,7 +8179,7 @@ function Library:CreateWindow(WindowInfo)
                 ColorSequenceKeypoint.new(0.76, Color3.fromRGB(146, 44, 126)),
                 ColorSequenceKeypoint.new(1, Color3.fromRGB(205, 96, 48)),
             },
-            Rotation = 125,
+            Rotation = 40,
             Parent = MainFrame,
         })
         table.insert(
@@ -8420,6 +8420,9 @@ function Library:CreateWindow(WindowInfo)
             BackgroundColor3 = function()
                 return Library:GetBetterColor(Library.Scheme.BackgroundColor, 4)
             end,
+            -- Keep the gradient running to the bottom edge instead of ending in a
+            -- solid strip that reads as an empty block under the content area.
+            BackgroundTransparency = 1,
             Position = UDim2.fromScale(0, 1),
             Size = UDim2.new(1, 0, 0, 20 + WindowInfo.CornerRadius),
             Parent = MainFrame
@@ -14807,7 +14810,7 @@ Library = BundledUI()
 MoreLifeInstance.Library=Library
 MoreLifeInstance.Loading=false
 Library.ScreenGui:SetAttribute("MoreLifeMenu",true)
-Library.ScreenGui:SetAttribute("MoreLifeBuild","MoreLife v2.2.0-gradient")
+Library.ScreenGui:SetAttribute("MoreLifeBuild","MoreLife v2.2.1-gradient")
 if MoreLifeStartupLock then
     MoreLifeStartupLock:SetAttribute("Loading",false)
     local menu=Instance.new("ObjectValue")
@@ -16916,7 +16919,7 @@ end -- for unloaded miscellaneous
 
 local ConfigTab=Window:AddTab({Name="Settings"})
 local cleanSettings=ConfigTab:AddLeftGroupbox("Menu")
-cleanSettings:AddLabel("MoreLife v2.2.0-gradient",true)
+cleanSettings:AddLabel("MoreLife v2.2.1-gradient",true)
 cleanSettings:AddToggle("HideGuiToggle",{Text="Hide on load",Default=false})
 local LoadLocalProfile = InstallLocalProfiles(Library, ConfigTab)
 
