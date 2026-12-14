@@ -1,5 +1,6 @@
--- 家具接口排查 v5：去 FurnitureShop 模块里找真正的购买函数 / Remote
--- 结论依据：Crystals.GetPurchaseTiers() 里是 DevID/LiveID（Robux 水晶充值），与家具无关
+-- 家具接口排查 v6：列 Client 模块 + 钩子抓购买 Remote
+-- 用法：点「解析」→ 看第 2 行有没有家具类模块名；然后在游戏里点一次购买并确认，
+--       捕获到的 Remote 与参数会显示在第 5、6 行
 
 local RS = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
@@ -7,11 +8,14 @@ local LocalPlayer = Players.LocalPlayer
 
 local rows = {}
 local gui
+local catalog = {}
+local seen = {}
+local hooksInstalled = false
 
 local function setRow(i, text)
     local lbl = rows[i]
     if lbl then lbl.Text = tostring(text) end
-    print("[家具5] " .. tostring(text))
+    print("[家具6] " .. tostring(text))
 end
 
 local function typeOf(v)
@@ -41,49 +45,42 @@ local function upvaluesOf(fn)
     return out
 end
 
-local function nameOf(v)
-    if type(v) == "table" then return "table" end
-    local ok, isInst = pcall(function() return typeof(v) == "Instance" end)
-    if ok and isInst then
-        local okName, full = pcall(function() return v:GetFullName() end)
-        return okName and full or v.Name
-    end
-    return typeOf(v)
-end
-
--- 找 Remote（在 upvalue 里翻）
-local function findRemotes(uvs, limit)
-    limit = limit or 3
-    local found = {}
-    for i = 1, #uvs do
-        local v = uvs[i]
-        local ok, isRemote = pcall(function()
-            return typeof(v) == "Instance" and (v:IsA("RemoteEvent") or v:IsA("RemoteFunction"))
-        end)
-        if ok and isRemote then
-            found[#found + 1] = v:GetFullName()
-            if #found >= limit then break end
-        end
-        if type(v) == "table" then
-            for k, val in pairs(v) do
-                local ok2, isR2 = pcall(function()
-                    return typeof(val) == "Instance" and (val:IsA("RemoteEvent") or val:IsA("RemoteFunction"))
-                end)
-                if ok2 and isR2 then
-                    found[#found + 1] = tostring(k) .. "=" .. val:GetFullName()
-                    if #found >= limit then break end
-                end
+local function brief(v)
+    if type(v) == "table" then
+        local parts = {}
+        for k, val in pairs(v) do
+            if type(val) ~= "table" and type(val) ~= "function" then
+                parts[#parts + 1] = tostring(k) .. "=" .. tostring(val)
+                if #parts >= 4 then break end
             end
         end
+        return "{" .. table.concat(parts, ",") .. "}"
     end
-    return found
+    if typeOf(v) == "Instance" then
+        local ok, n = pcall(function() return v:GetFullName() end)
+        return ok and n or "Instance"
+    end
+    return tostring(v)
 end
 
-local shopModule
+-- 取 21 件目录（用于识别家具参数）
+local function loadCatalog()
+    local shared = RS:FindFirstChild("Shared")
+    local mod = shared and shared:FindFirstChild("Crystals")
+    if not mod then return end
+    local ok, crystals = pcall(require, mod)
+    if not ok or type(crystals) ~= "table" then return end
+    local gdf = crystals.GetDailyFurniture
+    if type(gdf) ~= "function" then return end
+    local uvs = upvaluesOf(gdf)
+    if type(uvs[7]) == "table" then
+        for _, n in pairs(uvs[7]) do catalog[tostring(n)] = true end
+    end
+end
 
 local function buildUI()
     gui = Instance.new("ScreenGui")
-    gui.Name = "MoreLifeFurnitureV5"
+    gui.Name = "MoreLifeFurnitureV6"
     gui.ResetOnSpawn = false
     pcall(function() gui.Parent = game:GetService("CoreGui") end)
     if not gui.Parent then gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
@@ -101,7 +98,7 @@ local function buildUI()
     local title = Instance.new("TextLabel")
     title.Size = UDim2.new(1, 0, 0, 24)
     title.BackgroundTransparency = 1
-    title.Text = "家具接口 v5 · 找购买函数"
+    title.Text = "家具接口 v6 · 抓购买"
     title.TextColor3 = Color3.fromRGB(240, 235, 255)
     title.TextSize = 14
     title.Parent = frame
@@ -144,88 +141,77 @@ local function buildUI()
 
     button("解析", 0, Color3.fromRGB(90, 70, 200), function()
         for i = 1, 7 do setRow(i, "-") end
+        loadCatalog()
+        setRow(1, "目录 " .. (function() local n=0 for _ in pairs(catalog) do n=n+1 end return n end)() .. " 件")
 
+        -- Client 下的模块名
         local client = RS:FindFirstChild("Client")
-        local guiMod = client and client:FindFirstChild("Gui")
-        if not guiMod then setRow(1, "✗ 找不到 RS.Client.Gui"); return end
-
-        local okReq, guiLib = pcall(require, guiMod)
-        if not okReq or type(guiLib) ~= "table" then
-            setRow(1, "✗ require Gui 失败")
-            return
-        end
-
-        local okGet, shop = pcall(function() return guiLib:Get("FurnitureShop") end)
-        if not okGet or type(shop) ~= "table" then
-            okGet, shop = pcall(function() return guiLib.Get("FurnitureShop") end)
-        end
-        if not okGet or type(shop) ~= "table" then
-            setRow(1, "✗ 取不到 FurnitureShop 模块")
-            return
-        end
-        shopModule = shop
-
-        -- 列出所有键
-        local keys = {}
-        for k, v in pairs(shop) do keys[#keys + 1] = tostring(k) .. ":" .. typeOf(v) end
-        table.sort(keys)
-        setRow(1, "模块键(" .. #keys .. "): " .. table.concat(keys, ", "):sub(1, 90))
-
-        -- 找名字像购买的
-        local buyKeys = {}
-        for k, v in pairs(shop) do
-            local low = string.lower(tostring(k))
-            if type(v) == "function" and (string.find(low, "buy", 1, true)
-                or string.find(low, "purchase", 1, true)
-                or string.find(low, "confirm", 1, true)
-                or string.find(low, "request", 1, true)) then
-                buyKeys[#buyKeys + 1] = tostring(k)
-            end
-        end
-        setRow(2, "购买类函数: " .. (#buyKeys > 0 and table.concat(buyKeys, ", ") or "无"))
-
-        -- 这些函数的 upvalue 里找 Remote
-        local allRemotes = {}
-        for _, key in ipairs(buyKeys) do
-            local fn = shop[key]
-            local uvs = upvaluesOf(fn)
-            local found = findRemotes(uvs, 4)
-            for _, r in ipairs(found) do allRemotes[#allRemotes + 1] = key .. " → " .. r end
-        end
-
-        -- Init 里也翻一遍
-        if type(shop.Init) == "function" then
-            local uvs = upvaluesOf(shop.Init)
-            local found = findRemotes(uvs, 4)
-            for _, r in ipairs(found) do allRemotes[#allRemotes + 1] = "Init → " .. r end
-        end
-
-        if #allRemotes > 0 then
-            setRow(3, "找到 Remote: " .. allRemotes[1]:sub(1, 80))
-            if allRemotes[2] then setRow(4, allRemotes[2]:sub(1, 80)) end
-            if allRemotes[3] then setRow(5, allRemotes[3]:sub(1, 80)) end
-        else
-            setRow(3, "这几个函数里没找到 Remote")
-            -- 退而求其次：打印 Init 的前 6 个 upvalue 名字
-            if type(shop.Init) == "function" then
-                local uvs = upvaluesOf(shop.Init)
-                local parts = {}
-                for i = 1, math.min(#uvs, 6) do
-                    parts[#parts + 1] = i .. ":" .. nameOf(uvs[i]):sub(1, 24)
+        local names, interesting = {}, {}
+        if client then
+            for _, child in ipairs(client:GetChildren()) do
+                names[#names + 1] = child.Name
+                local low = string.lower(child.Name)
+                if string.find(low, "furn", 1, true) or string.find(low, "house", 1, true)
+                    or string.find(low, "shop", 1, true) or string.find(low, "deco", 1, true)
+                    or string.find(low, "store", 1, true) then
+                    interesting[#interesting + 1] = child.Name
                 end
-                setRow(4, "Init uv: " .. table.concat(parts, " "):sub(1, 80))
             end
         end
-    end)
+        setRow(2, "Client(" .. #names .. "): " .. table.concat(names, ","):sub(1, 80))
+        setRow(3, "家具类: " .. (#interesting > 0 and table.concat(interesting, ",") or "无"))
 
-    button("看全部键", 1, Color3.fromRGB(70, 110, 200), function()
-        if not shopModule then setRow(7, "先点解析"); return end
-        local keys = {}
-        for k, v in pairs(shopModule) do keys[#keys + 1] = tostring(k) end
-        table.sort(keys)
-        -- 分两行显示
-        setRow(6, table.concat(keys, ", "):sub(1, 90))
-        setRow(7, (table.concat(keys, ", "):sub(91, 180) ~= "" and table.concat(keys, ", "):sub(91, 180)) or "-")
+        -- 装钩子
+        local hmm = hookmetamethod
+        local gnm = getnamecallmethod
+        if type(hmm) ~= "function" or type(gnm) ~= "function" then
+            setRow(4, "hookmetamethod 不可用")
+            return
+        end
+        if hooksInstalled then setRow(4, "钩子已在运行，去点购买"); return end
+
+        local old
+        local busy = false
+        old = hmm(game, "__namecall", function(self, ...)
+            if busy then return old(self, ...) end
+            local method = gnm()
+            if method ~= "FireServer" and method ~= "InvokeServer" then
+                return old(self, ...)
+            end
+
+            busy = true
+            pcall(function()
+                local cn = self.ClassName
+                if cn ~= "RemoteEvent" and cn ~= "RemoteFunction" then return end
+                local args = { ... }
+                -- 只记录参数里出现家具名的调用
+                local hit = nil
+                for i = 1, math.min(#args, 4) do
+                    local a = args[i]
+                    if type(a) == "string" and catalog[a] then hit = a break end
+                    if type(a) == "table" then
+                        for _, v in pairs(a) do
+                            if type(v) == "string" and catalog[v] then hit = v break end
+                        end
+                        if hit then break end
+                    end
+                end
+                if not hit then return end
+                if seen[self] then return end
+                seen[self] = true
+
+                setRow(5, "★ " .. self:GetFullName():sub(1, 70))
+                local parts = {}
+                for i = 1, math.min(#args, 4) do
+                    parts[#parts + 1] = "a" .. i .. "=" .. brief(args[i])
+                end
+                setRow(6, (method .. " " .. table.concat(parts, " ")):sub(1, 80))
+            end)
+            busy = false
+            return old(self, ...)
+        end)
+        hooksInstalled = true
+        setRow(4, "钩子已装，去游戏里点购买")
     end)
 
     button("关闭", 2, Color3.fromRGB(70, 70, 80), function()
@@ -234,4 +220,4 @@ local function buildUI()
 end
 
 local ok, err = pcall(buildUI)
-if not ok then print("[家具5] 面板失败: " .. tostring(err)) end
+if not ok then print("[家具6] 面板失败: " .. tostring(err)) end
