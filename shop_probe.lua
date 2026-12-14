@@ -12,9 +12,31 @@ local SEEN = {}
 local seenCount = 0
 local ERRORS = {}
 
+-- ===== 剪贴板兜底 =====
+-- 按用户验证过的写法：全局 -> _G -> getfenv()，三处都找
+local function clipboardFn()
+    local fn = setclipboard
+    if type(fn) ~= "function" and type(_G) == "table" then fn = _G.setclipboard end
+    if type(fn) ~= "function" and type(getfenv) == "function" then
+        local ok, env = pcall(getfenv)
+        if ok and type(env) == "table" then fn = env.setclipboard end
+    end
+    if type(fn) ~= "function" then fn = toclipboard end
+    if type(fn) ~= "function" and type(_G) == "table" then fn = _G.toclipboard end
+    return type(fn) == "function" and fn or nil
+end
+
+local function toClipboard(text)
+    local fn = clipboardFn()
+    if not fn then return false end
+    return pcall(fn, text)
+end
+
+
 local function log(line)
     OUT[#OUT + 1] = line
     if #OUT > 500 then table.remove(OUT, 1) end
+    if toClipboard then pcall(toClipboard, table.concat(OUT, "\n")) end
 end
 
 local function nowStr()
@@ -42,24 +64,6 @@ local function pause(sec)
         local t0 = os.clock() + sec
         while os.clock() < t0 do end
     end
-end
-
--- ===== 剪贴板兜底 =====
-local function toClipboard(text)
-    -- 逐个 add：直接写 {a, b, c} 时若 a 为 nil，后面的元素会取不到
-    local list = {}
-    local function add(fn)
-        if type(fn) == "function" then list[#list + 1] = fn end
-    end
-    add(setclipboard)
-    add(toclipboard)
-    add(setClipboard)
-    add(Clipboard)
-    add(copyToClipboard)
-    for _, fn in ipairs(list) do
-        if pcall(fn, text) then return true, #list end
-    end
-    return false, #list
 end
 
 -- ===== 单步兜底 =====
