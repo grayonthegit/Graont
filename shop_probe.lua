@@ -1,6 +1,5 @@
--- shop_probe.lua — 只读探测家具商店的商品池规模
--- 不购买任何物品、不 hook、不修改游戏状态
--- 结果实时写入剪贴板，执行完直接 Ctrl+V
+-- shop_probe.lua v2 — 诊断版：先 dump SharedAssets 结构，再尝试多种方式读取商店
+-- 只读，不购买，不 hook，实时写剪贴板
 
 local REPORT = {}
 local function flush()
@@ -15,28 +14,65 @@ local function log(s)
     flush()
 end
 
-log("=== 家具商店探测（只读，无需购买）===")
+local cloneRef = cloneref or clonereference or function(v) return v end
 
+log("=== 家具商店探测 v2（只读）===")
 local RS = game:GetService("ReplicatedStorage")
 local shared = RS:FindFirstChild("SharedAssets")
 if not shared then log("!! SharedAssets not found"); return end
-local shopModule = shared:FindFirstChild("Shop")
-if not shopModule then log("!! Shop module not found"); return end
 
-local ok, shop = pcall(function() return require(shopModule) end)
-if not ok or type(shop) ~= "table" then
-    log("!! require(Shop) failed: " .. tostring(shop))
+log("=== SharedAssets 直接子元素 ===")
+for _, c in ipairs(shared:GetChildren()) do
+    log("  " .. c.Name .. " [" .. c.ClassName .. "]")
+    if c:IsA("Folder") then
+        local sub = c:GetChildren()
+        log("      children: " .. #sub .. " -> " .. (sub[1] and sub[1].Name or "none"))
+    end
+end
+
+local shopObj = shared:FindFirstChild("Shop")
+if not shopObj then log("!! no direct child named Shop"); return end
+log("Shop object: " .. shopObj:GetFullName() .. " [" .. shopObj.ClassName .. "]")
+
+local shop
+local function tryRequire(label, value)
+    if not value then return false end
+    local ok, result = pcall(require, value)
+    if ok and type(result) == "table" then
+        shop = result
+        local n = 0 for _ in pairs(result) do n += 1 end
+        log(">> SUCCESS via " .. label .. " (keys: " .. n .. ")")
+        return true
+    end
+    log("  fail " .. label .. ": " .. tostring(result):sub(1, 80))
+    return false
+end
+
+tryRequire("raw", shopObj)
+if not shop then tryRequire("cloneref", cloneRef(shopObj)) end
+if not shop and shopObj:IsA("Folder") then
+    for _, c in ipairs(shopObj:GetDescendants()) do
+        if c:IsA("ModuleScript") then
+            if tryRequire("descendant:" .. c.Name, cloneRef(c)) then break end
+        end
+    end
+end
+
+if not shop then log("!! all require attempts failed"); return end
+
+local localShops = shop.LocalShops
+if not localShops then
+    log("!! LocalShops missing, shop keys:")
+    for k, v in pairs(shop) do log("    " .. tostring(k) .. " = " .. type(v)) end
     return
 end
-local localShops = shop.LocalShops
-if not localShops then log("!! LocalShops missing"); return end
 
-log("=== 所有商店列表 ===")
+log("=== 所有商店 ===")
 for _, s in ipairs(localShops:GetChildren()) do
     log("  " .. s.Name .. " [" .. s.ClassName .. "]")
 end
 
-log("=== 疑似家具商店的商品数 ===")
+log("=== 疑似家具商店 ===")
 local keys = { "furniture", "furn", "house", "housing", "decor", "home" }
 for _, s in ipairs(localShops:GetChildren()) do
     local name = string.lower(s.Name)
@@ -60,5 +96,5 @@ for _, s in ipairs(localShops:GetChildren()) do
     end
 end
 
-log("=== 完整输出结束 ===")
+log("=== END ===")
 flush()
