@@ -1,5 +1,6 @@
--- furniture_probe8.lua — 读取每日家具池(21项)与购买函数内部调用的 Remote
--- 只读，不购买，不 hook，实时写剪贴板
+-- furniture_probe9.lua — 定位金币家具购买的 Remote 入口
+-- 只读扫描 FurnitureShop 闭包内所有函数引用的 Remote 对象
+-- 不购买、不 hook，实时写剪贴板
 
 local REPORT = {}
 local function flush()
@@ -10,30 +11,12 @@ end
 local function log(s)
     local line = tostring(s)
     table.insert(REPORT, line)
-    print("[f8] " .. line)
+    print("[f9] " .. line)
     flush()
 end
 
 local cloneRef = cloneref or clonereference or function(v) return v end
 local RS = game:GetService("ReplicatedStorage")
-
-local function brief(v, depth)
-    depth = depth or 0
-    if depth > 2 then return "..." end
-    local t = type(v)
-    if t == "table" then
-        local keys, n = {}, 0
-        for k, val in pairs(v) do
-            n += 1
-            if n > 10 then table.insert(keys, "..."); break end
-            table.insert(keys, tostring(k) .. "=" .. brief(val, depth + 1))
-        end
-        return "table[" .. n .. "]{" .. table.concat(keys, ",") .. "}"
-    elseif t == "function" then return "function"
-    elseif t == "Instance" then return "Inst(" .. v.Name .. ":" .. v.ClassName .. ")"
-    end
-    return t .. "(" .. tostring(v):sub(1, 35) .. ")"
-end
 
 local function getUvs(fn)
     if type(getupvalues) == "function" then
@@ -54,7 +37,23 @@ local function getUvs(fn)
     end
 end
 
-log("=== 每日家具池与购买链路 ===")
+local foundRemotes = {}
+local function scanRemotes(label, v, depth)
+    if depth > 3 or type(v) ~= "table" then return end
+    for k, val in pairs(v) do
+        if type(val) == "Instance" and (val:IsA("RemoteEvent") or val:IsA("RemoteFunction")) then
+            local key = val:GetFullName()
+            if not foundRemotes[key] then
+                foundRemotes[key] = true
+                log("  >> Remote [" .. label .. "." .. tostring(k) .. "] = " .. key .. " [" .. val.ClassName .. "]")
+            end
+        elseif type(val) == "table" then
+            scanRemotes(label .. "." .. tostring(k), val, depth + 1)
+        end
+    end
+end
+
+log("=== 金币家具购买 Remote 定位 ===")
 
 local client = RS:FindFirstChild("Client")
 local guiMod = client and client:FindFirstChild("Gui")
@@ -62,70 +61,55 @@ if not guiMod then log("!! no Gui"); return end
 local ok, gui = pcall(require, cloneRef(guiMod))
 if not ok then log("!! gui failed"); return end
 local okMenu, menu = pcall(function() return gui:Get("FurnitureShop") end)
-local init = okMenu and type(menu) == "table" and menu.Init
-if type(init) ~= "function" then log("!! no Init"); return end
-local uvs = getUvs(init)
-local purchases = uvs and uvs[11]
-if type(purchases) ~= "table" then log("!! no Purchases module"); return end
+if not okMenu or type(menu) ~= "table" then log("!! no menu"); return end
 
--- 调用 GetDailyFurniture 看返回值
-log("=== GetDailyFurniture() 返回 ===")
-local gdf = purchases.GetDailyFurniture
-if type(gdf) == "function" then
-    local okCall, res = pcall(gdf)
-    log("  call result: " .. (okCall and brief(res, 0) or ("ERR " .. tostring(res):sub(1,60))))
-    if okCall and type(res) == "table" then
-        local n = 0 for _ in pairs(res) do n += 1 end
-        log("  count: " .. n)
-        local i = 0
-        for k, v in pairs(res) do
-            i += 1
-            if i <= 25 then log("    " .. tostring(k) .. " = " .. brief(v, 1)) end
-        end
-    end
-    -- upvalue 7（21项表）
-    local fu = getUvs(gdf)
-    if fu and type(fu[7]) == "table" then
-        log("=== GetDailyFurniture upvalue[7] (21项) ===")
-        local i = 0
-        for k, v in pairs(fu[7]) do
-            i += 1
-            if i <= 25 then log("    " .. tostring(k) .. " = " .. brief(v, 1)) end
-        end
-    end
-end
-
--- PromptPurchaseForTier 的 upvalue 详情（找 Remote）
-log("=== PromptPurchaseForTier upvalues 详情 ===")
-local ppt = purchases.PromptPurchaseForTier
-if type(ppt) == "function" then
-    local fu = getUvs(ppt)
-    if fu then
-        for i, v in ipairs(fu) do
-            if i <= 10 then log("  [" .. i .. "] " .. brief(v, 1)) end
-            -- 深挖 table upvalue 里的 Remote
-            if type(v) == "table" then
-                for k, val in pairs(v) do
-                    if type(val) == "Instance" and (val:IsA("RemoteEvent") or val:IsA("RemoteFunction")) then
-                        log("     >> Remote[" .. tostring(k) .. "] = " .. val:GetFullName())
+for _, fnName in ipairs({"Init", "Start"}) do
+    local fn = menu[fnName]
+    if type(fn) == "function" then
+        log("=== " .. fnName .. " 闭包内 Remote ===")
+        local uvs = getUvs(fn)
+        if uvs then
+            for i, uv in ipairs(uvs) do
+                if type(uv) == "Instance" and (uv:IsA("RemoteEvent") or uv:IsA("RemoteFunction")) then
+                    log("  >> uv[" .. i .. "] = " .. uv:GetFullName() .. " [" .. uv.ClassName .. "]")
+                elseif type(uv) == "table" then
+                    scanRemotes(fnName .. ".uv" .. i, uv, 0)
+                elseif type(uv) == "function" then
+                    local sub = getUvs(uv)
+                    if sub then
+                        for j, s in ipairs(sub) do
+                            if type(s) == "Instance" and (s:IsA("RemoteEvent") or s:IsA("RemoteFunction")) then
+                                log("  >> " .. fnName .. ".uv" .. i .. ".fn.uv" .. j .. " = " .. s:GetFullName())
+                            elseif type(s) == "table" then
+                                scanRemotes(fnName .. ".fn" .. i .. ".uv" .. j, s, 1)
+                            end
+                        end
                     end
                 end
             end
         end
     end
-    -- 函数参数个数
-    if type(debug) == "table" and debug.getinfo then
-        local info = debug.getinfo(ppt, "u")
-        log("  nparams=" .. tostring(info and info.nparams))
-    end
 end
 
--- GetTierPrices
-log("=== GetTierPrices() ===")
-local gtp = purchases.GetTierPrices
-if type(gtp) == "function" then
-    local okCall, res = pcall(gtp)
-    log("  " .. (okCall and brief(res, 0) or ("ERR " .. tostring(res):sub(1,60))))
+-- 也扫描 Purchases 模块的所有函数
+log("=== Purchases 模块函数内 Remote ===")
+local uvs = getUvs(menu.Init)
+local purchases = uvs and uvs[11]
+if type(purchases) == "table" then
+    for name, fn in pairs(purchases) do
+        if type(fn) == "function" then
+            local fu = getUvs(fn)
+            if fu then
+                for i, v in ipairs(fu) do
+                    if type(v) == "Instance" and (v:IsA("RemoteEvent") or v:IsA("RemoteFunction")) then
+                        log("  >> " .. name .. ".uv" .. i .. " = " .. v:GetFullName() .. " [" .. v.ClassName .. "]")
+                    elseif type(v) == "table" then
+                        scanRemotes(name .. ".uv" .. i, v, 1)
+                    end
+                end
+            end
+        end
+    end
 end
 
 log("=== END ===")
