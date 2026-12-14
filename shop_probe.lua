@@ -1,4 +1,4 @@
--- furniture_probe3.lua — dump FurnitureCategories 全部内容与 GetActive/Get 返回值
+-- furniture_probe4.lua — 探查 FurnitureShop GUI 函数的 upvalue，找商品数据源
 -- 只读，不购买，不 hook，实时写剪贴板
 
 local REPORT = {}
@@ -10,64 +10,72 @@ end
 local function log(s)
     local line = tostring(s)
     table.insert(REPORT, line)
-    print("[f3] " .. line)
+    print("[f4] " .. line)
     flush()
 end
 
 local cloneRef = cloneref or clonereference or function(v) return v end
 local RS = game:GetService("ReplicatedStorage")
 
-local function dump(v, depth, prefix)
-    depth = depth or 0
-    prefix = prefix or ""
-    if depth > 3 then return end
+local function summarize(v)
     local t = type(v)
-    if t ~= "table" then
-        log("  " .. prefix .. "= " .. t .. "(" .. tostring(v):sub(1, 50) .. ")")
-        return
-    end
-    local n = 0
-    for _ in pairs(v) do n += 1 end
-    log("  " .. prefix .. "= table[" .. n .. "]")
-    local count = 0
-    for k, val in pairs(v) do
-        count += 1
-        if count > 15 then log("    " .. prefix .. "  ...truncated"); break end
-        dump(val, depth + 1, prefix .. "." .. tostring(k))
-    end
-end
-
-log("=== FurnitureCategories 探测 ===")
-
-local worldMod = RS.WorldModules and RS.WorldModules:FindFirstChild("FurnitureCategories")
-if worldMod then
-    local ok, data = pcall(require, cloneRef(worldMod))
-    if ok and type(data) == "table" then
-        log("=== WorldModules.FurnitureCategories 完整结构 ===")
-        for k, v in pairs(data) do
-            log("  [" .. tostring(k) .. "]")
-            dump(v, 0, "  ")
+    if t == "table" then
+        local n, keys = 0, {}
+        for k, val in pairs(v) do
+            n += 1
+            if n <= 8 then table.insert(keys, tostring(k) .. ":" .. type(val)) end
         end
+        return "table[" .. n .. "]{" .. table.concat(keys, ",") .. "}"
+    elseif t == "function" then
+        return "function"
+    elseif t == "Instance" then
+        return "Inst(" .. v.Name .. ":" .. v.ClassName .. ")"
     end
+    return t .. "(" .. tostring(v):sub(1, 40) .. ")"
 end
 
-local sharedMod = RS.Shared and RS.Shared:FindFirstChild("FurnitureCategories")
-if sharedMod then
-    local ok, cats = pcall(require, cloneRef(sharedMod))
-    if ok and type(cats) == "table" then
-        log("=== Shared.FurnitureCategories 函数返回 ===")
-        local okActive, active = pcall(function() return cats.GetActive() end)
-        log("  GetActive() = " .. (okActive and tostring(active) or ("ERR " .. tostring(active))))
-        if okActive and active then dump(active, 0, "  GetActive") end
-        for _, k in ipairs({"CHRISTMAS", "SUMMER2026", "HALLOWEEN", "HALLOWEEN2026"}) do
-            local okGet, res = pcall(function() return cats.Get(k) end)
-            if okGet and res then
-                log("  Get('" .. k .. "') OK:")
-                dump(res, 0, "  ")
+log("=== FurnitureShop upvalue 探测 ===")
+
+local client = RS:FindFirstChild("Client")
+local guiMod = client and client:FindFirstChild("Gui")
+if not guiMod then log("!! no Client.Gui"); return end
+local ok, gui = pcall(require, cloneRef(guiMod))
+if not ok or type(gui) ~= "table" or type(gui.Get) ~= "function" then
+    log("!! require gui failed"); return
+end
+local okMenu, menu = pcall(function() return gui:Get("FurnitureShop") end)
+if not okMenu or type(menu) ~= "table" then log("!! Get FurnitureShop failed"); return end
+
+for _, fnName in ipairs({"Init", "Start", "Open", "SetControlType"}) do
+    local fn = menu[fnName]
+    if type(fn) == "function" then
+        log("=== " .. fnName .. " upvalues ===")
+        local list
+        if type(getupvalues) == "function" then
+            local okGet, res = pcall(getupvalues, fn)
+            if okGet then list = res end
+        elseif type(debug) == "table" and type(debug.getupvalue) == "function" then
+            list = {}
+            local i = 1
+            while true do
+                local name, val = debug.getupvalue(fn, i)
+                if not name then break end
+                list[i] = { name = name, value = val }
+                i += 1
             end
         end
-        local okIs, isR = pcall(function() return cats.IsActive("CHRISTMAS") end)
-        log("  IsActive('CHRISTMAS') = " .. tostring(okIs and isR or isR))
+        if not list then log("  !! no getupvalues"); continue end
+        local count = 0
+        for i, uv in pairs(list) do
+            local name, val
+            if type(uv) == "table" and uv.name then name, val = uv.name, uv.value
+            else name, val = i, uv end
+            count += 1
+            if count <= 30 then
+                log("  " .. tostring(name) .. " = " .. summarize(val))
+            end
+        end
+        log("  total upvalues: " .. count)
     end
 end
 
