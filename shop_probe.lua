@@ -1,5 +1,7 @@
--- furniture_probe6.lua — 统计全量家具（Type=Furniture），找本周筛选依据
--- 只读，不购买，不 hook，实时写剪贴板
+-- purchase_probe.lua — 抓取家具购买请求的 FireServer 参数
+-- 用法：执行后，在家具商店里买一件家具（随便哪件）
+-- 特性：捕获到请求后立即自恢复 hook（不依赖 restorefunc），25 秒超时兜底
+-- 若仍卡住：重进服务器即可 100% 清除
 
 local REPORT = {}
 local function flush()
@@ -10,101 +12,84 @@ end
 local function log(s)
     local line = tostring(s)
     table.insert(REPORT, line)
-    print("[f6] " .. line)
+    print("[buy] " .. line)
     flush()
 end
 
-local cloneRef = cloneref or clonereference or function(v) return v end
+local function dump(v, depth)
+    depth = depth or 0
+    if depth > 2 then return "..." end
+    local t = type(v)
+    if t == "string" or t == "number" or t == "boolean" then
+        return t .. "(" .. tostring(v):sub(1, 60) .. ")"
+    elseif t == "table" then
+        local parts, n = {}, 0
+        for k, val in pairs(v) do
+            n += 1
+            if n > 15 then table.insert(parts, "..."); break end
+            table.insert(parts, tostring(k) .. "=" .. dump(val, depth + 1))
+        end
+        return "{" .. table.concat(parts, ",") .. "}"
+    elseif t == "Instance" then
+        return "Inst(" .. v:GetFullName() .. ")"
+    end
+    return t
+end
+
+local hookfn = hookfunc or hookfunction
+local newc = newcclosure or function(f) return f end
+if not hookfn then log("!! hookfunction unavailable"); return end
+
+log("=== 家具购买参数探测 ===")
+log("执行后请在家具商店购买一件家具（25秒内）")
+log("捕获到请求后 hook 会自动恢复")
+
 local RS = game:GetService("ReplicatedStorage")
-
-log("=== 全量家具统计 ===")
-
-local client = RS:FindFirstChild("Client")
-local guiMod = client and client:FindFirstChild("Gui")
-if not guiMod then log("!! no Client.Gui"); return end
-local ok, gui = pcall(require, cloneRef(guiMod))
-if not ok or type(gui) ~= "table" then log("!! gui failed"); return end
-local okMenu, menu = pcall(function() return gui:Get("FurnitureShop") end)
-local init = okMenu and type(menu) == "table" and menu.Init
-if type(init) ~= "function" then log("!! no Init"); return end
-
-local fullTable
-if type(getupvalues) == "function" then
-    local okU, list = pcall(getupvalues, init)
-    if okU then fullTable = list[6] end
-elseif type(debug) == "table" and debug.getupvalue then
-    _, fullTable = debug.getupvalue(init, 6)
-end
-if type(fullTable) ~= "table" then log("!! no upvalue6 table"); return end
-
--- 统计 Type=Furniture
-local furniture = {}
-for name, data in pairs(fullTable) do
-    if type(data) == "table" and data.Type == "Furniture" then
-        furniture[name] = data
-    end
-end
-local fCount = 0 for _ in pairs(furniture) do fCount += 1 end
-log("Type=Furniture 总数: " .. fCount)
-
--- 字段全集统计
-local fields = {}
-for _, data in pairs(furniture) do
-    for k, _ in pairs(data) do fields[k] = (fields[k] or 0) + 1 end
-end
-log("=== 家具条目字段出现次数 ===")
-local flist = {}
-for k, c in pairs(fields) do table.insert(flist, k .. ":" .. c) end
-table.sort(flist)
-log("  " .. table.concat(flist, " | "))
-
--- FurnitureSet 分布
-local sets = {}
-for _, data in pairs(furniture) do
-    local s = data.FurnitureSet or "(none)"
-    sets[s] = (sets[s] or 0) + 1
-end
-log("=== FurnitureSet 分布 ===")
-local slist = {}
-for k, c in pairs(sets) do table.insert(slist, k .. ":" .. c) end
-table.sort(slist, function(a,b)
-    local ca, cb = tonumber(a:match(":(%d+)$")), tonumber(b:match(":(%d+)$"))
-    return ca > cb
-end)
-for _, s in ipairs(slist) do log("  " .. s) end
-
--- Catalog 字段分布
-local catT, catF = 0, 0
-for _, data in pairs(furniture) do
-    if data.Catalog then catT += 1 else catF += 1 end
-end
-log("Catalog=true: " .. catT .. " / false/nil: " .. catF)
-
--- 本周判断：查 Start 函数 upvalue 1（12项表，可能是分类配置）
-log("=== Start upvalue 1（12项表）===")
-local startFn = type(menu) == "table" and menu.Start
-if type(startFn) == "function" then
-    local uv1
-    if type(getupvalues) == "function" then
-        local okU, list = pcall(getupvalues, startFn)
-        if okU then uv1 = list[1] end
-    elseif type(debug) == "table" and debug.getupvalue then
-        _, uv1 = debug.getupvalue(startFn, 1)
-    end
-    if type(uv1) == "table" then
-        for i, v in ipairs(uv1) do
-            if type(v) == "table" then
-                local parts = {}
-                for k, val in pairs(v) do
-                    table.insert(parts, tostring(k) .. "=" .. tostring(val):sub(1, 25))
-                end
-                log("  [" .. i .. "] " .. table.concat(parts, ","))
-            else
-                log("  [" .. i .. "] " .. type(v) .. "(" .. tostring(v):sub(1, 40) .. ")")
-            end
+local Remotes = RS:FindFirstChild("Remotes")
+local targetNames = {}
+if Remotes then
+    for _, r in ipairs(Remotes:GetDescendants()) do
+        local n = string.lower(r.Name)
+        if string.find(n, "housing") or string.find(n, "purchase")
+            or string.find(n, "buye") or string.find(n, "coinshop")
+            or string.find(n, "crystals") or string.find(n, "shop") then
+            targetNames[r.Name] = true
         end
     end
 end
 
-log("=== END ===")
+local captured = 0
+local MAX = 8
+local active = true
+local original
+
+local function restore()
+    if not active then return end
+    active = false
+    pcall(function() hookfn(RemoteEvent.FireServer, original) end)
+    log(">> hook 已恢复 (captured " .. captured .. ")")
+    log("=== END ===")
+    flush()
+end
+
+original = hookfn(RemoteEvent.FireServer, newc(function(self, ...)
+    if active then
+        local name = ""
+        pcall(function() name = self.Name end)
+        if targetNames[name] then
+            captured += 1
+            local args = table.pack(...)
+            local parts = {}
+            for i = 1, math.min(args.n, 10) do
+                table.insert(parts, dump(args[i]))
+            end
+            log("[CALL " .. captured .. "] " .. name .. " (" .. args.n .. "args): " .. table.concat(parts, " | "))
+            if captured >= MAX then task.defer(restore) end
+        end
+    end
+    return original(self, ...)
+end))
+
+task.delay(25, restore)
+log("=== 监控中，请购买一件家具 ===")
 flush()
