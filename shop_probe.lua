@@ -1,4 +1,4 @@
--- shop_probe.lua v2 — 诊断版：先 dump SharedAssets 结构，再尝试多种方式读取商店
+-- shop_probe.lua v3 — Shop 是 Folder，直接读子对象，不需要 require
 -- 只读，不购买，不 hook，实时写剪贴板
 
 local REPORT = {}
@@ -14,60 +14,25 @@ local function log(s)
     flush()
 end
 
-local cloneRef = cloneref or clonereference or function(v) return v end
-
-log("=== 家具商店探测 v2（只读）===")
+log("=== 家具商店探测 v3（只读）===")
 local RS = game:GetService("ReplicatedStorage")
 local shared = RS:FindFirstChild("SharedAssets")
-if not shared then log("!! SharedAssets not found"); return end
+local shopFolder = shared and shared:FindFirstChild("Shop")
+if not shopFolder then log("!! Shop folder not found"); return end
 
-log("=== SharedAssets 直接子元素 ===")
-for _, c in ipairs(shared:GetChildren()) do
+log("=== Shop folder 子元素 ===")
+for _, c in ipairs(shopFolder:GetChildren()) do
     log("  " .. c.Name .. " [" .. c.ClassName .. "]")
-    if c:IsA("Folder") then
-        local sub = c:GetChildren()
-        log("      children: " .. #sub .. " -> " .. (sub[1] and sub[1].Name or "none"))
-    end
 end
 
-local shopObj = shared:FindFirstChild("Shop")
-if not shopObj then log("!! no direct child named Shop"); return end
-log("Shop object: " .. shopObj:GetFullName() .. " [" .. shopObj.ClassName .. "]")
-
-local shop
-local function tryRequire(label, value)
-    if not value then return false end
-    local ok, result = pcall(require, value)
-    if ok and type(result) == "table" then
-        shop = result
-        local n = 0 for _ in pairs(result) do n += 1 end
-        log(">> SUCCESS via " .. label .. " (keys: " .. n .. ")")
-        return true
-    end
-    log("  fail " .. label .. ": " .. tostring(result):sub(1, 80))
-    return false
-end
-
-tryRequire("raw", shopObj)
-if not shop then tryRequire("cloneref", cloneRef(shopObj)) end
-if not shop and shopObj:IsA("Folder") then
-    for _, c in ipairs(shopObj:GetDescendants()) do
-        if c:IsA("ModuleScript") then
-            if tryRequire("descendant:" .. c.Name, cloneRef(c)) then break end
-        end
-    end
-end
-
-if not shop then log("!! all require attempts failed"); return end
-
-local localShops = shop.LocalShops
+local localShops = shopFolder:FindFirstChild("LocalShops")
 if not localShops then
-    log("!! LocalShops missing, shop keys:")
-    for k, v in pairs(shop) do log("    " .. tostring(k) .. " = " .. type(v)) end
-    return
+    log("!! LocalShops 不是直接子元素，尝试 Shops")
+    localShops = shopFolder:FindFirstChild("Shops")
 end
+if not localShops then log("!! no LocalShops/Shops folder"); return end
 
-log("=== 所有商店 ===")
+log("=== 商店列表 (" .. localShops.Name .. ") ===")
 for _, s in ipairs(localShops:GetChildren()) do
     log("  " .. s.Name .. " [" .. s.ClassName .. "]")
 end
@@ -81,17 +46,20 @@ for _, s in ipairs(localShops:GetChildren()) do
         if string.find(name, k, 1, true) then hit = true break end
     end
     if hit then
+        log("  >>> 命中: " .. s.Name)
+        for _, c in ipairs(s:GetChildren()) do
+            log("      child: " .. c.Name .. " [" .. c.ClassName .. "]")
+        end
         local items = s:FindFirstChild("Items")
         if items then
-            local names = {}
-            for _, item in ipairs(items:GetChildren()) do
+            local list = items:GetChildren()
+            log("  >>> " .. s.Name .. ".Items : " .. #list .. " items")
+            for _, item in ipairs(list) do
                 local price = item:FindFirstChild("AskingPrice")
-                table.insert(names, item.Name .. (price and ("(" .. tostring(price.Value) .. ")") or ""))
+                log("      " .. item.Name .. (price and ("(" .. tostring(price.Value) .. ")") or ""))
             end
-            log("  >>> " .. s.Name .. " : " .. #names .. " items")
-            for _, n in ipairs(names) do log("      " .. n) end
         else
-            log("  >>> " .. s.Name .. " : no Items folder")
+            log("  >>> no Items folder")
         end
     end
 end
