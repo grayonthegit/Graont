@@ -1,308 +1,199 @@
--- MoreLife · Furniture Shop 接口探针 v2（只读；每步独立兜底，出错也会进报告）
+-- Furniture Shop 测试面板（手机可用：屏幕上点按钮，不依赖剪贴板/文件）
 --
 -- 用法：
---   1) 运行本文件（控制台会立刻打印 "[探针] 启动"）
---   2) 进房子 → 打开 Furniture Shop → 切换几个分类 → 可选点一次购买但不确认
---   3) 每 2 秒自动刷新剪贴板，Ctrl+V 贴给我
+--   1) 运行本文件，屏幕上会出现一个小面板
+--   2) 点「解析目录」→ 看能不能拿到 21 件 + 每件的 tier
+--   3) 点「买 PetBed」→ 只买这一件，确认是不是扣金币/水晶、没有 Robux 窗口
+--   4) 结果同时打印在执行器控制台
 --
--- 如果剪贴板仍为空：把控制台里 [探针] 开头的行截图给我，报告会自动打印到控制台。
-
-local OUT = {}
-local SEEN = {}
-local seenCount = 0
-local ERRORS = {}
-
--- ===== 剪贴板兜底 =====
--- 按用户验证过的写法：全局 -> _G -> getfenv()，三处都找
-local function clipboardFn()
-    local fn = setclipboard
-    if type(fn) ~= "function" and type(_G) == "table" then fn = _G.setclipboard end
-    if type(fn) ~= "function" and type(getfenv) == "function" then
-        local ok, env = pcall(getfenv)
-        if ok and type(env) == "table" then fn = env.setclipboard end
-    end
-    if type(fn) ~= "function" then fn = toclipboard end
-    if type(fn) ~= "function" and type(_G) == "table" then fn = _G.toclipboard end
-    return type(fn) == "function" and fn or nil
-end
-
-local function toClipboard(text)
-    local fn = clipboardFn()
-    if not fn then return false end
-    return pcall(fn, text)
-end
-
-
-local function log(line)
-    OUT[#OUT + 1] = line
-    if #OUT > 500 then table.remove(OUT, 1) end
-    if toClipboard then pcall(toClipboard, table.concat(OUT, "\n")) end
-end
-
-local function nowStr()
-    local ok, s = pcall(function() return os.date("%H:%M:%S") end)
-    return ok and s or "--:--:--"
-end
-
--- ===== 调度器兜底（个别执行器没有 task）=====
-local function later(fn)
-    if type(task) == "table" and type(task.spawn) == "function" then
-        task.spawn(fn)
-    elseif type(spawn) == "function" then
-        spawn(fn)
-    else
-        coroutine.wrap(fn)()
-    end
-end
-
-local function pause(sec)
-    if type(task) == "table" and type(task.wait) == "function" then
-        task.wait(sec)
-    elseif type(wait) == "function" then
-        wait(sec)
-    else
-        local t0 = os.clock() + sec
-        while os.clock() < t0 do end
-    end
-end
-
--- ===== 单步兜底 =====
-local function step(name, fn)
-    local ok, err = pcall(fn)
-    if not ok then
-        ERRORS[#ERRORS + 1] = name .. ": " .. tostring(err)
-        log("  !! " .. name .. " 出错: " .. tostring(err))
-    end
-    return ok
-end
-
-print("[探针] 启动")
-
-log("=== MoreLife · Furniture Shop 探针 v2 ===")
-step("基本信息", function()
-    log("PlaceId: " .. tostring(game.PlaceId) .. " | JobId: " .. tostring(game.JobId))
-    log("剪贴板函数: " .. tostring(type(setclipboard)) .. " / " .. tostring(type(toclipboard)))
-end)
-log("")
+-- 只做两件事：解析 + 单件购买。不会批量、不会循环花钱。
 
 local RS = game:GetService("ReplicatedStorage")
-local KEYWORDS = { "furniture", "house", "shop", "buy", "purchase", "deco", "wall", "floor", "ceiling", "trim", "room" }
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
 
-local function matches(name)
-    local low = string.lower(tostring(name))
-    for _, k in ipairs(KEYWORDS) do
-        if string.find(low, k, 1, true) then return true, k end
-    end
-    return false
+local lines = {}
+local ui, label
+
+local function push(s)
+    local line = tostring(s)
+    lines[#lines + 1] = line
+    if #lines > 24 then table.remove(lines, 1) end
+    print("[家具] " .. line)
+    if label then label.Text = table.concat(lines, "\n") end
 end
 
-local function brief(v, depth)
-    depth = depth or 0
-    local t = type(v)
-    if t == "string" or t == "number" or t == "boolean" or t == "nil" then
-        local s = tostring(v)
-        if #s > 120 then s = s:sub(1, 120) .. "…" end
-        return s
+-- ===== 取 upvalue（手机执行器也支持）=====
+local function upvaluesOf(fn)
+    local out = {}
+    if type(getupvalues) == "function" then
+        local ok, list = pcall(getupvalues, fn)
+        if ok and type(list) == "table" then
+            for i, v in ipairs(list) do out[i] = v end
+            return out
+        end
     end
-    if typeof and typeof(v) == "Instance" then
-        local ok, n = pcall(function() return v:GetFullName() end)
-        return ok and n or "<Instance>"
-    end
-    if t == "table" then
-        if depth >= 2 then return "{…}" end
-        local parts, i = {}, 0
-        for k, val in pairs(v) do
+    if type(debug) == "table" and type(debug.getupvalue) == "function" then
+        local i = 1
+        while true do
+            local name, val = debug.getupvalue(fn, i)
+            if not name then break end
+            out[i] = val
             i = i + 1
-            if i > 8 then parts[#parts + 1] = "…"; break end
-            parts[#parts + 1] = tostring(k) .. "=" .. brief(val, depth + 1)
         end
-        return "{" .. table.concat(parts, ", ") .. "}"
     end
-    return tostring(v)
+    return out
 end
 
--- ===== A. 候选 Remote =====
-step("A 候选 Remote", function()
-    log("[A] 名字匹配关键词的 Remote")
-    local hits = 0
-    for _, obj in ipairs(RS:GetDescendants()) do
-        local ok, cn = pcall(function() return obj.ClassName end)
-        if ok and (cn == "RemoteEvent" or cn == "RemoteFunction" or cn == "UnreliableRemoteEvent") then
-            local hit, kw = matches(obj.Name)
-            if hit then
-                hits = hits + 1
-                local okFull, full = pcall(function() return obj:GetFullName() end)
-                log("  " .. (okFull and full or obj.Name) .. " [" .. cn .. "] <- " .. kw)
+-- ===== 加载 Purchases（= ReplicatedStorage.Shared.Crystals）=====
+local Crystals
+do
+    local shared = RS:FindFirstChild("Shared")
+    if shared then
+        local mod = shared:FindFirstChild("Crystals")
+        if mod then
+            local ok, res = pcall(require, mod)
+            if ok and type(res) == "table" then Crystals = res end
+        end
+    end
+end
+
+local catalog = {}          -- 21 件全目录
+local resolved = {}         -- name -> tier
+
+local function buildUI()
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "MoreLifeFurnitureTest"
+    gui.ResetOnSpawn = false
+    pcall(function() gui.Parent = game:GetService("CoreGui") end)
+    if not gui.Parent then gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.fromOffset(320, 300)
+    frame.Position = UDim2.new(0, 20, 0, 100)
+    frame.BackgroundColor3 = Color3.fromRGB(30, 20, 45)
+    frame.BorderSizePixel = 0
+    frame.Parent = gui
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 8)
+    corner.Parent = frame
+
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, 0, 0, 26)
+    title.BackgroundTransparency = 1
+    title.Text = "家具商城 测试"
+    title.TextColor3 = Color3.fromRGB(240, 235, 255)
+    title.TextSize = 15
+    title.Font = Enum.Font.GothamMedium
+    title.Parent = frame
+
+    label = Instance.new("TextLabel")
+    label.Position = UDim2.fromOffset(8, 28)
+    label.Size = UDim2.new(1, -16, 1, -100)
+    label.BackgroundTransparency = 1
+    label.Text = "点上面的「解析目录」开始"
+    label.TextColor3 = Color3.fromRGB(200, 195, 220)
+    label.TextSize = 11
+    label.TextWrapped = true
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.TextYAlignment = Enum.TextYAlignment.Top
+    label.Font = Enum.Font.Code
+    label.Parent = frame
+
+    local function makeButton(text, y, color, onClick)
+        local btn = Instance.new("TextButton")
+        btn.Size = UDim2.new(0, 96, 0, 28)
+        btn.Position = UDim2.fromOffset(8 + y * 104, 268)
+        btn.BackgroundColor3 = color
+        btn.Text = text
+        btn.TextColor3 = Color3.new(1, 1, 1)
+        btn.TextSize = 12
+        btn.Font = Enum.Font.GothamMedium
+        btn.BorderSizePixel = 0
+        btn.Parent = frame
+        local c = Instance.new("UICorner")
+        c.CornerRadius = UDim.new(0, 6)
+        c.Parent = btn
+        btn.MouseButton1Click:Connect(onClick)
+        return btn
+    end
+
+    makeButton("解析目录", 0, Color3.fromRGB(90, 70, 200), function()
+        lines = {}
+        push("开始解析…")
+        if not Crystals then push("✗ 加载 Crystals 失败"); return end
+        push("✓ Crystals 已加载")
+
+        local fn = Crystals.GetDailyFurniture
+        if type(fn) ~= "function" then push("✗ 没有 GetDailyFurniture"); return end
+
+        local daily = select(2, pcall(fn))
+        if type(daily) == "table" then
+            local n = 0
+            for _ in pairs(daily) do n = n + 1 end
+            push("每日池: " .. n .. " 件")
+        else
+            push("每日池读取失败")
+        end
+
+        local uvs = upvaluesOf(fn)
+        local list = uvs[7]
+        if type(list) == "table" then
+            for _, name in ipairs(list) do catalog[#catalog + 1] = name end
+            push("全目录: " .. #catalog .. " 件")
+        else
+            push("✗ upvalue[7] 不是表，拿不到全目录")
+        end
+
+        local okCount, failCount = 0, 0
+        for _, name in ipairs(catalog) do
+            local okTier, tier = pcall(function() return Crystals.GetPurchaseTierById(name) end)
+            if okTier and tier ~= nil then
+                resolved[name] = tier
+                okCount = okCount + 1
+            else
+                failCount = failCount + 1
+                if failCount <= 3 then push("  ✗ " .. name .. " 无 tier") end
             end
         end
-    end
-    if hits == 0 then log("  (没有) —— 看 [E]") end
-    log("")
-end)
+        push("tier 解析: 成功 " .. okCount .. " / 失败 " .. failCount)
 
--- ===== B. Shop 数据 =====
-step("B Shop 数据", function()
-    log("[B] SharedAssets.Shop")
-    local shared = RS:FindFirstChild("SharedAssets")
-    if not shared then
-        for _, obj in ipairs(RS:GetDescendants()) do
-            if obj.Name == "SharedAssets" then shared = obj break end
-        end
-    end
-    if not shared then log("  没找到 SharedAssets"); log(""); return end
-
-    log("  路径: " .. shared:GetFullName())
-    local names = {}
-    for _, c in ipairs(shared:GetChildren()) do names[#names + 1] = c.Name .. "(" .. c.ClassName .. ")" end
-    log("  子项: " .. table.concat(names, ", "))
-
-    local shopMod = shared:FindFirstChild("Shop")
-    if not shopMod then log("  没有 Shop"); log(""); return end
-    if shopMod.ClassName ~= "ModuleScript" then
-        log("  Shop 不是 ModuleScript (" .. shopMod.ClassName .. ")，跳过")
-        log("")
-        return
-    end
-
-    local ok, data = pcall(require, shopMod)
-    if not ok or type(data) ~= "table" then
-        log("  require 失败: " .. tostring(data))
-        log("")
-        return
-    end
-
-    local top = {}
-    for k in pairs(data) do top[#top + 1] = tostring(k) end
-    log("  顶层键: " .. table.concat(top, ", "))
-
-    if type(data.LocalShops) == "table" then
-        local keys = {}
-        for k in pairs(data.LocalShops) do keys[#keys + 1] = tostring(k) end
-        log("  LocalShops: " .. table.concat(keys, ", "))
-        for _, key in ipairs(keys) do
-            local entry = data.LocalShops[key]
-            if type(entry) == "table" then
-                local info = entry.ShopInfo or {}
-                log("    - " .. key .. " | Currency=" .. tostring(info.Currency)
-                    .. " | Items=" .. tostring(entry.Items and "有" or "无"))
+        for name, tier in pairs(resolved) do
+            push("样本 tier[" .. name .. "] = " .. tostring(type(tier)))
+            if type(tier) == "table" then
+                local parts = {}
+                for k, v in pairs(tier) do
+                    if type(v) ~= "table" and type(v) ~= "function" then
+                        parts[#parts + 1] = tostring(k) .. "=" .. tostring(v)
+                        if #parts >= 8 then break end
+                    end
+                end
+                push("  {" .. table.concat(parts, ", ") .. "}")
             end
+            break
         end
-    end
-
-    for k, v in pairs(data) do
-        local low = string.lower(tostring(k))
-        if string.find(low, "furn", 1, true) or string.find(low, "house", 1, true)
-            or string.find(low, "deco", 1, true) then
-            log("  家具键 [" .. tostring(k) .. "] = " .. brief(v))
-        end
-    end
-    log("")
-end)
-
--- ===== C. 家具实例 =====
-step("C 家具实例", function()
-    log("[C] 名字含 furn/deco 的实例")
-    local n = 0
-    for _, obj in ipairs(RS:GetDescendants()) do
-        local low = string.lower(obj.Name)
-        if string.find(low, "furn", 1, true) or string.find(low, "deco", 1, true) then
-            n = n + 1
-            if n <= 30 then
-                local okFull, full = pcall(function() return obj:GetFullName() end)
-                log("  " .. (okFull and full or obj.Name) .. " [" .. obj.ClassName .. "]")
-            end
-        end
-        if n >= 30 then break end
-    end
-    if n == 0 then log("  (无)") end
-    log("")
-end)
-
--- ===== D/E. 调用记录 =====
-step("D 安装 hook", function()
-    log("[D] 命中关键词的调用")
-    local hmm = hookmetamethod
-    local gnm = getnamecallmethod
-    if type(hmm) ~= "function" or type(gnm) ~= "function" then
-        log("  执行器不支持 hookmetamethod")
-        log("")
-        return
-    end
-
-    local old
-    local busy = false
-    old = hmm(game, "__namecall", function(self, ...)
-        if busy then return old(self, ...) end
-        local method = gnm()
-        if method ~= "FireServer" and method ~= "InvokeServer" then
-            return old(self, ...)
-        end
-
-        busy = true
-        pcall(function()
-            local cn = self.ClassName
-            if cn ~= "RemoteEvent" and cn ~= "RemoteFunction" and cn ~= "UnreliableRemoteEvent" then return end
-
-            local nm = self.Name
-            if SEEN[nm] == nil and seenCount < 150 then
-                SEEN[nm] = 0
-                seenCount = seenCount + 1
-            end
-            if SEEN[nm] ~= nil then SEEN[nm] = SEEN[nm] + 1 end
-
-            local hit, kw = matches(nm)
-            if not hit then return end
-
-            local args = { ... }
-            local parts = {}
-            for i = 1, math.min(#args, 6) do parts[#parts + 1] = "a" .. i .. "=" .. brief(args[i]) end
-            log("[" .. nowStr() .. "] " .. method .. " " .. nm .. " (" .. kw .. ")  " .. table.concat(parts, " "))
-        end)
-        busy = false
-        return old(self, ...)
     end)
-    log("  hook 已装好（原样放行）")
-    log("")
-end)
 
--- ===== 报告与复制 =====
-local function buildReport()
-    local lines = { table.concat(OUT, "\n"), "", "[E] 本次调用过的 Remote（去重，按次数）" }
-    local arr = {}
-    for name, count in pairs(SEEN) do arr[#arr + 1] = { name, count } end
-    table.sort(arr, function(a, b) return a[2] > b[2] end)
-    if #arr == 0 then
-        lines[#lines + 1] = "  (还没记录到调用 —— 打开商店后再复制)"
-    else
-        for i = 1, math.min(#arr, 80) do
-            lines[#lines + 1] = "  " .. arr[i][2] .. "x  " .. arr[i][1]
+    makeButton("买 PetBed", 1, Color3.fromRGB(200, 60, 120), function()
+        if not Crystals then push("✗ Crystals 未加载"); return end
+        local name = "PetBed"
+        local tier = resolved[name]
+        if not tier then
+            push("先点「解析目录」，或 " .. name .. " 没有 tier")
+            return
         end
-    end
-    if #ERRORS > 0 then
-        lines[#lines + 1] = ""
-        lines[#lines + 1] = "[!] 探针内部错误"
-        for _, e in ipairs(ERRORS) do lines[#lines + 1] = "  " .. e end
-    end
-    return table.concat(lines, "\n")
+        push("尝试购买 " .. name .. " …")
+        local ok, err = pcall(function() Crystals.PromptPurchaseForTier(tier) end)
+        push(ok and "✓ 调用成功（看游戏里是否扣币）" or ("✗ " .. tostring(err):sub(1, 60)))
+    end)
+
+    makeButton("关闭", 2, Color3.fromRGB(70, 70, 80), function()
+        gui:Destroy()
+    end)
 end
 
-local copied, clipCount = toClipboard(buildReport())
-print("[探针] 首次复制: " .. tostring(copied) .. "（可用剪贴板函数 " .. tostring(clipCount) .. " 个）")
-if not copied then
-    print("[探针] 剪贴板不可用，直接打印报告：")
-    print("-----")
-    print(buildReport())
-    print("-----")
+local ok, err = pcall(buildUI)
+if not ok then
+    print("[家具] 面板创建失败: " .. tostring(err))
+    print("[家具] Crystals 加载: " .. tostring(Crystals ~= nil))
 end
-
-later(function()
-    local last = #OUT
-    while true do
-        pause(2)
-        if #OUT ~= last then
-            last = #OUT
-            local ok = toClipboard(buildReport())
-            print("[探针] 刷新（" .. #OUT .. " 行 / " .. seenCount .. " 个 Remote）复制=" .. tostring(ok))
-        end
-    end
-end)
