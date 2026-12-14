@@ -6,6 +6,39 @@ local RS = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
 local LocalPlayer = Players.LocalPlayer
 
+-- 引导提示：文件只要能跑，就先显示这个，后面出错也能看到原因
+local bootGui, bootLabel
+pcall(function()
+    bootGui = Instance.new("ScreenGui")
+    bootGui.Name = "MLBoot"
+    bootGui.ResetOnSpawn = false
+    pcall(function() bootGui.Parent = game:GetService("CoreGui") end)
+    if not bootGui.Parent then bootGui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+
+    local f = Instance.new("Frame")
+    f.Size = UDim2.new(0, 320, 0, 90)
+    f.Position = UDim2.new(0, 10, 0, 80)
+    f.BackgroundColor3 = Color3.fromRGB(30, 20, 45)
+    f.BorderSizePixel = 0
+    f.Parent = bootGui
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, 8)
+    c.Parent = f
+
+    bootLabel = Instance.new("TextLabel")
+    bootLabel.Size = UDim2.new(1, -16, 1, -16)
+    bootLabel.Position = UDim2.fromOffset(8, 8)
+    bootLabel.BackgroundTransparency = 1
+    bootLabel.TextWrapped = true
+    bootLabel.TextColor3 = Color3.fromRGB(235, 230, 250)
+    bootLabel.TextSize = 12
+    bootLabel.TextXAlignment = Enum.TextXAlignment.Left
+    bootLabel.TextYAlignment = Enum.TextYAlignment.Top
+    bootLabel.Font = Enum.Font.Code
+    bootLabel.Text = "脚本已开始执行…"
+    bootLabel.Parent = f
+end)
+
 local rows = {}
 local gui
 local catalog = {}
@@ -98,7 +131,7 @@ local function buildUI()
     local title = Instance.new("TextLabel")
     title.Size = UDim2.new(1, 0, 0, 24)
     title.BackgroundTransparency = 1
-    title.Text = "家具接口 v6 · 抓购买"
+    title.Text = "家具接口 v8 · 抓购买"
     title.TextColor3 = Color3.fromRGB(240, 235, 255)
     title.TextSize = 14
     title.Parent = frame
@@ -142,7 +175,9 @@ local function buildUI()
     button("解析", 0, Color3.fromRGB(90, 70, 200), function()
         for i = 1, 7 do setRow(i, "-") end
         loadCatalog()
-        setRow(1, "目录 " .. (function() local n=0 for _ in pairs(catalog) do n=n+1 end return n end)() .. " 件")
+        local catCount = 0
+        for _ in pairs(catalog) do catCount = catCount + 1 end
+        setRow(1, "目录 " .. catCount .. " 件")
 
         -- Client 下的模块名
         local client = RS:FindFirstChild("Client")
@@ -220,4 +255,11 @@ local function buildUI()
 end
 
 local ok, err = pcall(buildUI)
-if not ok then print("[家具6] 面板失败: " .. tostring(err)) end
+if ok then
+    if bootGui then bootGui:Destroy() end
+else
+    print("[家具8] 面板失败: " .. tostring(err))
+    if bootLabel then
+        bootLabel.Text = "面板创建失败：\n" .. tostring(err)
+    end
+end
