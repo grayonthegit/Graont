@@ -1,6 +1,6 @@
--- furniture_probe9.lua — 定位金币家具购买的 Remote 入口
--- 只读扫描 FurnitureShop 闭包内所有函数引用的 Remote 对象
--- 不购买、不 hook，实时写剪贴板
+-- furniture_probe10.lua — 通过按钮事件连接读取购买回调里的 Remote
+-- 只读：getconnections 只读取已注册连接，不 hook、不购买
+-- 实时写剪贴板
 
 local REPORT = {}
 local function flush()
@@ -11,7 +11,7 @@ end
 local function log(s)
     local line = tostring(s)
     table.insert(REPORT, line)
-    print("[f9] " .. line)
+    print("[f10] " .. line)
     flush()
 end
 
@@ -37,23 +37,25 @@ local function getUvs(fn)
     end
 end
 
-local foundRemotes = {}
-local function scanRemotes(label, v, depth)
-    if depth > 3 or type(v) ~= "table" then return end
-    for k, val in pairs(v) do
-        if type(val) == "Instance" and (val:IsA("RemoteEvent") or val:IsA("RemoteFunction")) then
-            local key = val:GetFullName()
-            if not foundRemotes[key] then
-                foundRemotes[key] = true
-                log("  >> Remote [" .. label .. "." .. tostring(k) .. "] = " .. key .. " [" .. val.ClassName .. "]")
-            end
-        elseif type(val) == "table" then
-            scanRemotes(label .. "." .. tostring(k), val, depth + 1)
-        end
+local function brief(v)
+    local t = type(v)
+    if t == "Instance" then return "Inst(" .. v:GetFullName() .. ":" .. v.ClassName .. ")"
+    elseif t == "table" then
+        local n = 0 for _ in pairs(v) do n += 1 end
+        return "table[" .. n .. "]"
+    elseif t == "function" then return "function"
     end
+    return t .. "(" .. tostring(v):sub(1, 30) .. ")"
 end
 
-log("=== 金币家具购买 Remote 定位 ===")
+log("=== 购买按钮事件回调探测 ===")
+
+if type(getconnections) ~= "function" then
+    log("!! getconnections 不可用，此路不通")
+    log("=== END ===")
+    flush()
+    return
+end
 
 local client = RS:FindFirstChild("Client")
 local guiMod = client and client:FindFirstChild("Gui")
@@ -61,56 +63,57 @@ if not guiMod then log("!! no Gui"); return end
 local ok, gui = pcall(require, cloneRef(guiMod))
 if not ok then log("!! gui failed"); return end
 local okMenu, menu = pcall(function() return gui:Get("FurnitureShop") end)
-if not okMenu or type(menu) ~= "table" then log("!! no menu"); return end
+local init = okMenu and type(menu) == "table" and menu.Init
+if type(init) ~= "function" then log("!! no Init"); return end
+local uvs = getUvs(init)
+local template = uvs and uvs[16]  -- ItemTemplate
+log("ItemTemplate: " .. (template and template:GetFullName() or "nil"))
 
-for _, fnName in ipairs({"Init", "Start"}) do
-    local fn = menu[fnName]
-    if type(fn) == "function" then
-        log("=== " .. fnName .. " 闭包内 Remote ===")
-        local uvs = getUvs(fn)
-        if uvs then
-            for i, uv in ipairs(uvs) do
-                if type(uv) == "Instance" and (uv:IsA("RemoteEvent") or uv:IsA("RemoteFunction")) then
-                    log("  >> uv[" .. i .. "] = " .. uv:GetFullName() .. " [" .. uv.ClassName .. "]")
-                elseif type(uv) == "table" then
-                    scanRemotes(fnName .. ".uv" .. i, uv, 0)
-                elseif type(uv) == "function" then
-                    local sub = getUvs(uv)
-                    if sub then
-                        for j, s in ipairs(sub) do
-                            if type(s) == "Instance" and (s:IsA("RemoteEvent") or s:IsA("RemoteFunction")) then
-                                log("  >> " .. fnName .. ".uv" .. i .. ".fn.uv" .. j .. " = " .. s:GetFullName())
-                            elseif type(s) == "table" then
-                                scanRemotes(fnName .. ".fn" .. i .. ".uv" .. j, s, 1)
+if not template or not template.GetDescendants then
+    log("!! template invalid")
+    return
+end
+
+local buttons = {}
+for _, d in ipairs(template:GetDescendants()) do
+    if d:IsA("TextButton") or d:IsA("ImageButton") or d:IsA("TextBox") then
+        table.insert(buttons, d)
+    end
+end
+log("按钮数: " .. #buttons)
+
+local found = 0
+for _, btn in ipairs(buttons) do
+    local okConn, conns = pcall(getconnections, btn.MouseButton1Click)
+    if okConn and type(conns) == "table" and #conns > 0 then
+        for _, conn in ipairs(conns) do
+            local fn = conn.Function
+            if type(fn) == "function" then
+                local fu = getUvs(fn)
+                if fu then
+                    local remotes = {}
+                    for i, v in ipairs(fu) do
+                        if type(v) == "Instance" and (v:IsA("RemoteEvent") or v:IsA("RemoteFunction")) then
+                            table.insert(remotes, "uv" .. i .. "=" .. v:GetFullName() .. "[" .. v.ClassName .. "]")
+                        elseif type(v) == "table" then
+                            for k, val in pairs(v) do
+                                if type(val) == "Instance" and (val:IsA("RemoteEvent") or val:IsA("RemoteFunction")) then
+                                    table.insert(remotes, "uv" .. i .. "." .. tostring(k) .. "=" .. val:GetFullName())
+                                end
                             end
                         end
                     end
-                end
-            end
-        end
-    end
-end
-
--- 也扫描 Purchases 模块的所有函数
-log("=== Purchases 模块函数内 Remote ===")
-local uvs = getUvs(menu.Init)
-local purchases = uvs and uvs[11]
-if type(purchases) == "table" then
-    for name, fn in pairs(purchases) do
-        if type(fn) == "function" then
-            local fu = getUvs(fn)
-            if fu then
-                for i, v in ipairs(fu) do
-                    if type(v) == "Instance" and (v:IsA("RemoteEvent") or v:IsA("RemoteFunction")) then
-                        log("  >> " .. name .. ".uv" .. i .. " = " .. v:GetFullName() .. " [" .. v.ClassName .. "]")
-                    elseif type(v) == "table" then
-                        scanRemotes(name .. ".uv" .. i, v, 1)
+                    if #remotes > 0 then
+                        found += 1
+                        log(">>> 按钮 [" .. btn:GetFullName() .. "] 回调 Remote:")
+                        for _, r in ipairs(remotes) do log("    " .. r) end
                     end
                 end
             end
         end
     end
 end
+log("找到含 Remote 的按钮回调: " .. found)
 
 log("=== END ===")
 flush()
