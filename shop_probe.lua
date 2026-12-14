@@ -1,5 +1,5 @@
--- 家具接口 v9（最小版：没有 hook、没有 require 链、没有按钮逻辑）
--- 目标只回答一个问题：SharedAssets.Shop 里有没有家具商店
+-- 家具接口 v10：按实例结构读 Shop.LocalShops
+-- 依据：主脚本用 Shop.LocalShops:FindFirstChild(name)，说明它是文件夹（不是模块）
 
 local RS = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
@@ -8,17 +8,17 @@ local LP = Players.LocalPlayer
 local out = {}
 local function add(s)
     out[#out + 1] = tostring(s)
-    print("[v9] " .. tostring(s))
+    print("[v10] " .. tostring(s))
 end
 
 local gui = Instance.new("ScreenGui")
-gui.Name = "MLv9"
+gui.Name = "MLv10"
 gui.ResetOnSpawn = false
 pcall(function() gui.Parent = game:GetService("CoreGui") end)
 if not gui.Parent then gui.Parent = LP:WaitForChild("PlayerGui") end
 
 local frame = Instance.new("Frame")
-frame.Size = UDim2.new(0, 340, 0, 240)
+frame.Size = UDim2.new(0, 340, 0, 260)
 frame.Position = UDim2.new(0, 10, 0, 80)
 frame.BackgroundColor3 = Color3.fromRGB(26, 16, 40)
 frame.BorderSizePixel = 0
@@ -39,62 +39,46 @@ label.Parent = frame
 
 local ok, err = pcall(function()
     local shared = RS:FindFirstChild("SharedAssets")
-    if not shared then
-        add("✗ 没找到 SharedAssets")
-        return
-    end
-    add("✓ SharedAssets")
+    if not shared then add("✗ 无 SharedAssets"); return end
 
-    local shopMod = shared:FindFirstChild("Shop")
-    if not shopMod then
-        add("✗ SharedAssets 下没有 Shop")
+    local shop = shared:FindFirstChild("Shop")
+    if not shop then add("✗ 无 Shop"); return end
+    add("Shop 类型: " .. shop.ClassName)
+
+    local localShops = shop:FindFirstChild("LocalShops")
+    if not localShops then
+        add("✗ Shop 下没有 LocalShops")
         local names = {}
-        for _, c in ipairs(shared:GetChildren()) do names[#names + 1] = c.Name end
-        add("子项: " .. table.concat(names, ", "):sub(1, 80))
+        for _, c in ipairs(shop:GetChildren()) do names[#names + 1] = c.Name end
+        add("Shop 子项: " .. table.concat(names, ", "):sub(1, 70))
         return
     end
-    add("✓ Shop 模块")
+    add("LocalShops 类型: " .. localShops.ClassName)
 
-    local okReq, shop = pcall(require, shopMod)
-    if not okReq or type(shop) ~= "table" then
-        add("✗ require 失败")
-        return
+    local shops = {}
+    for _, c in ipairs(localShops:GetChildren()) do
+        shops[#shops + 1] = c.Name
     end
+    add("商店(" .. #shops .. "): " .. table.concat(shops, ", "))
 
-    local shops = shop.LocalShops
-    if type(shops) ~= "table" then
-        add("✗ 没有 LocalShops")
-        return
-    end
-
-    local keys = {}
-    for k in pairs(shops) do keys[#keys + 1] = tostring(k) end
-    table.sort(keys)
-    add("LocalShops(" .. #keys .. "):")
-    add(table.concat(keys, ", "))
-
-    -- 顺便找一下名字像家具的 Remote
-    local remotes = {}
-    for _, obj in ipairs(RS:GetDescendants()) do
-        local cn = obj.ClassName
-        if cn == "RemoteEvent" or cn == "RemoteFunction" then
-            local low = string.lower(obj.Name)
-            if string.find(low, "furn", 1, true) or string.find(low, "house", 1, true)
-                or string.find(low, "decor", 1, true) then
-                remotes[#remotes + 1] = obj.Name
-                if #remotes >= 8 then break end
+    -- 逐个看 Items 数量，顺便找家具
+    for _, shopFolder in ipairs(localShops:GetChildren()) do
+        local items = shopFolder:FindFirstChild("Items")
+        local count = 0
+        local first = nil
+        if items then
+            for _, it in ipairs(items:GetChildren()) do
+                count = count + 1
+                if not first then first = it end
             end
         end
-    end
-    if #remotes > 0 then
-        add("家具类 Remote: " .. table.concat(remotes, ", "))
-    else
-        add("没有名字像家具的 Remote")
+        add("  " .. shopFolder.Name .. ": " .. count .. " 件")
     end
 end)
 
-if not ok then
-    add("ERR: " .. tostring(err))
-end
+if not ok then add("ERR: " .. tostring(err)) end
 
-label.Text = table.concat(out, "\n")
+-- 只显示前 12 行，避免溢出
+local shown = {}
+for i = 1, math.min(#out, 12) do shown[#shown + 1] = out[i] end
+label.Text = table.concat(shown, "\n")
