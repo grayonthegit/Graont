@@ -1,5 +1,5 @@
--- 家具接口排查 v3：固定 7 行，不滚动，出错直接显示在面板上
--- 手机友好：所有结果一屏可见
+-- 家具接口排查 v4：直接看 GetPurchaseTiers() 里到底有什么
+-- 固定 7 行，不滚动，手机一屏可见
 
 local RS = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
@@ -11,7 +11,7 @@ local gui
 local function setRow(i, text)
     local lbl = rows[i]
     if lbl then lbl.Text = tostring(text) end
-    print("[家具] " .. tostring(text))
+    print("[家具4] " .. tostring(text))
 end
 
 local function typeOf(v)
@@ -20,25 +20,17 @@ local function typeOf(v)
     return type(v)
 end
 
-local function upvaluesOf(fn)
-    local out = {}
-    if type(getupvalues) == "function" then
-        local ok, list = pcall(getupvalues, fn)
-        if ok and type(list) == "table" then
-            for i, v in ipairs(list) do out[i] = v end
-            return out
+local function brief(t, maxFields)
+    maxFields = maxFields or 5
+    if type(t) ~= "table" then return typeOf(t) end
+    local parts = {}
+    for k, v in pairs(t) do
+        if type(v) ~= "table" and type(v) ~= "function" then
+            parts[#parts + 1] = tostring(k) .. "=" .. tostring(v)
+            if #parts >= maxFields then break end
         end
     end
-    if type(debug) == "table" and type(debug.getupvalue) == "function" then
-        local i = 1
-        while true do
-            local name, val = debug.getupvalue(fn, i)
-            if not name then break end
-            out[i] = val
-            i = i + 1
-        end
-    end
-    return out
+    return "{" .. table.concat(parts, ",") .. "}"
 end
 
 local Crystals
@@ -51,9 +43,11 @@ do
     end
 end
 
+local matchedTier, matchedName, matchedStyle
+
 local function buildUI()
     gui = Instance.new("ScreenGui")
-    gui.Name = "MoreLifeFurnitureV3"
+    gui.Name = "MoreLifeFurnitureV4"
     gui.ResetOnSpawn = false
     pcall(function() gui.Parent = game:GetService("CoreGui") end)
     if not gui.Parent then gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
@@ -71,12 +65,11 @@ local function buildUI()
     local title = Instance.new("TextLabel")
     title.Size = UDim2.new(1, 0, 0, 24)
     title.BackgroundTransparency = 1
-    title.Text = "家具接口 v3"
+    title.Text = "家具接口 v4 · tiers 结构"
     title.TextColor3 = Color3.fromRGB(240, 235, 255)
     title.TextSize = 14
     title.Parent = frame
 
-    -- 固定 7 行
     for i = 1, 7 do
         local row = Instance.new("TextLabel")
         row.Position = UDim2.fromOffset(8, 22 + (i - 1) * 24)
@@ -84,7 +77,7 @@ local function buildUI()
         row.BackgroundTransparency = 1
         row.Text = "-"
         row.TextColor3 = Color3.fromRGB(205, 200, 225)
-        row.TextSize = 11
+        row.TextSize = 10
         row.TextXAlignment = Enum.TextXAlignment.Left
         row.TextYAlignment = Enum.TextYAlignment.Top
         row.TextWrapped = false
@@ -109,81 +102,93 @@ local function buildUI()
         c.Parent = b
         b.MouseButton1Click:Connect(function()
             local ok, err = pcall(onClick)
-            if not ok then setRow(7, "ERR: " .. tostring(err):sub(1, 70)) end
+            if not ok then setRow(7, "ERR: " .. tostring(err):sub(1, 60)) end
         end)
     end
 
-    local sample
-    local bestTier, bestStyle
-
     button("解析", 0, Color3.fromRGB(90, 70, 200), function()
         for i = 1, 7 do setRow(i, "-") end
-
         if not Crystals then setRow(1, "✗ Crystals 未加载"); return end
-        setRow(1, "✓ Crystals 已加载")
 
-        -- 每日池第一件做样本
+        local okT, tiers = pcall(Crystals.GetPurchaseTiers)
+        if not okT or type(tiers) ~= "table" then
+            setRow(1, "GetPurchaseTiers 失败: " .. tostring(tiers):sub(1, 40))
+            return
+        end
+
+        local keys = {}
+        for k in pairs(tiers) do keys[#keys + 1] = k end
+        setRow(1, "tiers 数量=" .. #keys .. " 键类型=" .. typeOf(keys[1]))
+
+        -- 前两条样本
+        local shown = 0
+        local samples = {}
+        for k, v in pairs(tiers) do
+            shown = shown + 1
+            samples[shown] = { k, v }
+            if shown >= 2 then break end
+        end
+
+        if samples[1] then
+            setRow(2, "k1=" .. tostring(samples[1][1]) .. " v1=" .. brief(samples[1][2], 4))
+        end
+        if samples[2] then
+            setRow(3, "k2=" .. tostring(samples[2][1]) .. " v2=" .. brief(samples[2][2], 4))
+        end
+
+        -- 用每日第一件去匹配
+        local dailyName
         local okD, daily = pcall(Crystals.GetDailyFurniture)
-        if okD and type(daily) == "table" and daily[1] then
-            sample = daily[1]
-        else
-            sample = "PetBed"
-        end
-        setRow(2, "样本: " .. tostring(sample))
+        if okD and type(daily) == "table" and daily[1] then dailyName = daily[1] end
+        setRow(4, "每日首件=" .. tostring(dailyName))
 
-        local okDot, rDot = pcall(function() return Crystals.GetPurchaseTierById(sample) end)
-        setRow(3, "点调用: ok=" .. tostring(okDot) .. " 值=" .. typeOf(rDot))
-
-        local okCol, rCol = pcall(function() return Crystals:GetPurchaseTierById(sample) end)
-        setRow(4, "冒号调用: ok=" .. tostring(okCol) .. " 值=" .. typeOf(rCol))
-
-        if okCol and rCol ~= nil then
-            bestTier, bestStyle = rCol, "colon"
-        elseif okDot and rDot ~= nil then
-            bestTier, bestStyle = rDot, "dot"
-        end
-
-        if bestTier == nil then
-            setRow(5, "两种都拿不到 tier")
-            -- 再试 GetPurchaseTiers
-            local okPt, pt = pcall(function() return Crystals.GetPurchaseTiers() end)
-            setRow(6, "GetPurchaseTiers(): ok=" .. tostring(okPt) .. " 值=" .. typeOf(pt))
-        else
-            setRow(5, "✓ tier=" .. typeOf(bestTier) .. " (" .. bestStyle .. ")")
-            if type(bestTier) == "table" then
-                local parts = {}
-                for k, v in pairs(bestTier) do
-                    if type(v) ~= "table" and type(v) ~= "function" then
-                        parts[#parts + 1] = tostring(k) .. "=" .. tostring(v)
-                        if #parts >= 5 then break end
+        if dailyName then
+            -- 三种匹配：键、Id 字段、Name 字段
+            if tiers[dailyName] ~= nil then
+                matchedTier, matchedName = tiers[dailyName], dailyName
+            else
+                for k, v in pairs(tiers) do
+                    if type(v) == "table" then
+                        if v.Id == dailyName or v.Name == dailyName or v.ID == dailyName then
+                            matchedTier, matchedName = v, dailyName
+                            break
+                        end
                     end
                 end
-                setRow(6, "{" .. table.concat(parts, ",") .. "}")
             end
         end
 
+        if matchedTier then
+            setRow(5, "✓ 匹配到 " .. tostring(matchedName) .. " " .. brief(matchedTier, 4))
+        else
+            setRow(5, "✗ 未匹配（可能 tier 里没有名字字段）")
+        end
+
         local ppt = Crystals.PromptPurchaseForTier
+        local u4
         if type(ppt) == "function" then
-            local uvs = upvaluesOf(ppt)
-            local brief = {}
-            for i = 1, math.min(#uvs, 6) do brief[#brief + 1] = i .. ":" .. typeOf(uvs[i]) end
-            setRow(7, "PPT: " .. table.concat(brief, " "))
+            if type(getupvalues) == "function" then
+                local okU, list = pcall(getupvalues, ppt)
+                if okU and type(list) == "table" then u4 = list[4] end
+            elseif type(debug) == "table" and debug.getupvalue then
+                u4 = select(2, debug.getupvalue(ppt, 4))
+            end
+        end
+        if u4 ~= nil then
+            local name
+            if typeof(u4) == "Instance" then name = u4:GetFullName() else name = tostring(u4) end
+            setRow(6, "PPT u4=" .. tostring(name):sub(1, 60))
+        else
+            setRow(6, "PPT u4 读取失败")
         end
     end)
 
     button("买", 1, Color3.fromRGB(200, 60, 120), function()
-        if not Crystals or not bestTier then
-            setRow(7, "先点「解析」")
-            return
-        end
-        setRow(7, "购买 " .. tostring(sample) .. " …")
-        local ok, err = pcall(function()
-            if bestStyle == "colon" then
-                return Crystals:PromptPurchaseForTier(bestTier)
-            end
-            return Crystals.PromptPurchaseForTier(bestTier)
-        end)
-        setRow(7, ok and "✓ 已调用（看是否扣币）" or ("✗ " .. tostring(err):sub(1, 60)))
+        if not Crystals then setRow(7, "Crystals 未加载"); return end
+        if not matchedTier then setRow(7, "先点解析"); return end
+        setRow(7, "购买 " .. tostring(matchedName) .. " …")
+        local ok, err = pcall(function() return Crystals.PromptPurchaseForTier(matchedTier) end)
+        setRow(7, ok and "✓ 已调用（看是否扣币）" or ("✗ " .. tostring(err):sub(1, 55)))
     end)
 
     button("关闭", 2, Color3.fromRGB(70, 70, 80), function()
@@ -192,4 +197,4 @@ local function buildUI()
 end
 
 local ok, err = pcall(buildUI)
-if not ok then print("[家具] 面板失败: " .. tostring(err)) end
+if not ok then print("[家具4] 面板失败: " .. tostring(err)) end
