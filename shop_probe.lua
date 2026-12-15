@@ -1,4 +1,4 @@
--- 蛋商店扩充 · 探针 v4：找蛋商店界面数据在哪
+-- 蛋商店扩充 · 探针 v5：解剖 Client.Gui 的 PetShop 模块，找蛋列表+价格
 -- 只读；无 hook
 
 local RS = game:GetService("ReplicatedStorage")
@@ -9,7 +9,7 @@ local out = {}
 local label
 local function add(s)
     out[#out + 1] = tostring(s)
-    print("[egg4] " .. out[#out])
+    print("[egg5] " .. out[#out])
     if label then label.Text = table.concat(out, "\n") end
 end
 
@@ -26,7 +26,7 @@ local function addWrap(prefix, text, maxLines)
 end
 
 local gui = Instance.new("ScreenGui")
-gui.Name = "MLEggProbe4"
+gui.Name = "MLEggProbe5"
 gui.ResetOnSpawn = false
 pcall(function() gui.Parent = game:GetService("CoreGui") end)
 if not gui.Parent then gui.Parent = LP:WaitForChild("PlayerGui") end
@@ -51,48 +51,78 @@ label.TextYAlignment = Enum.TextYAlignment.Top
 label.Font = Enum.Font.Code
 label.Parent = frame
 
+local function upvaluesOf(fn)
+    local list = {}
+    if type(getupvalues) == "function" then
+        local ok, u = pcall(getupvalues, fn)
+        if ok and type(u) == "table" then
+            for i, v in ipairs(u) do list[i] = v end
+            return list
+        end
+    end
+    if type(debug) == "table" and type(debug.getupvalue) == "function" then
+        local i = 1
+        while true do
+            local name, val = debug.getupvalue(fn, i)
+            if not name then break end
+            list[i] = val
+            i = i + 1
+        end
+    end
+    return list
+end
+
+local function brief(v)
+    if type(v) == "table" then
+        local parts = {}
+        for k, val in pairs(v) do
+            parts[#parts + 1] = tostring(k) .. "=" .. tostring(val)
+            if #parts >= 3 then break end
+        end
+        return "{" .. table.concat(parts, ", "):sub(1, 36) .. "}"
+    end
+    if type(v) == "string" then return '"' .. v:sub(1, 16) .. '"' end
+    if type(v) == "userdata" then
+        local ok, n = pcall(function() return v.Name end)
+        return ok and ("Inst:" .. tostring(n)) or "userdata"
+    end
+    return tostring(v)
+end
+
 local ok, err = pcall(function()
-    -- 1) SharedAssets 里有什么
-    local sa = RS:FindFirstChild("SharedAssets")
-    if sa then
-        local names = {}
-        for _, c in ipairs(sa:GetChildren()) do names[#names + 1] = c.Name end
-        addWrap("SharedAssets(" .. #names .. "): ", table.concat(names, ","), 3)
-    else
-        add("✗ 无 SharedAssets")
-    end
-
-    -- 2) Client 顶层
     local client = RS:FindFirstChild("Client")
-    if client then
-        local names = {}
-        for _, c in ipairs(client:GetChildren()) do names[#names + 1] = c.Name end
-        addWrap("Client(" .. #names .. "): ", table.concat(names, ","), 3)
-    end
-
-    -- 3) Client.Gui 库，试几个蛋/宠物界面名
     local guiMod = client and client:FindFirstChild("Gui")
     if not guiMod then add("✗ 无 Client.Gui"); return end
     local okR, guiLib = pcall(require, guiMod)
-    if not okR or type(guiLib) ~= "table" then
-        add("✗ require(Gui) 失败: " .. tostring(guiLib):sub(1, 30))
-        return
-    end
+    if not okR or type(guiLib) ~= "table" then add("✗ require(Gui) 失败"); return end
+
+    local okG, shop = pcall(function() return guiLib:Get("PetShop") end)
+    if not okG or type(shop) ~= "table" then add("✗ Get(PetShop) 失败: " .. tostring(shop):sub(1, 30)); return end
 
     local keys = {}
-    for k, v in pairs(guiLib) do keys[#keys + 1] = tostring(k) .. ":" .. type(v) end
+    for k, v in pairs(shop) do keys[#keys + 1] = tostring(k) .. ":" .. type(v) end
     table.sort(keys)
-    addWrap("Gui库键(" .. #keys .. "): ", table.concat(keys, ","), 2)
+    addWrap("PetShop 键(" .. #keys .. "): ", table.concat(keys, ","), 3)
 
-    for _, nm in ipairs({ "EggShop", "Eggs", "Egg", "PetShop", "Pets", "Pet", "Shop", "ShopGui" }) do
-        local okG, res = pcall(function() return guiLib:Get(nm) end)
-        local t = okG and type(res) or ("ERR " .. tostring(res):sub(1, 20))
-        add("Get(\"" .. nm .. "\") -> " .. t)
-        if okG and type(res) == "table" then
-            local ks = {}
-            for k, v in pairs(res) do ks[#ks + 1] = tostring(k) end
-            table.sort(ks)
-            addWrap("   键: ", table.concat(ks, ","), 2)
+    -- 逐个函数看 upvalue
+    for _, name in ipairs({ "BuyEggCoins", "BuyEggCrystals", "Init", "Show", "RunPreviewModel" }) do
+        local fn = shop[name]
+        if type(fn) == "function" then
+            local uvs = upvaluesOf(fn)
+            local parts = {}
+            for i = 1, math.min(#uvs, 8) do
+                parts[#parts + 1] = i .. ":" .. type(uvs[i])
+            end
+            add(name .. " uv(" .. #uvs .. "): " .. table.concat(parts, " "))
+            -- 表类型的 upvalue 展开一点
+            for i = 1, math.min(#uvs, 8) do
+                local v = uvs[i]
+                if type(v) == "table" then
+                    local n = 0
+                    for _ in pairs(v) do n = n + 1 end
+                    add("   uv" .. i .. " table(" .. n .. ") " .. brief(v))
+                end
+            end
         end
     end
 end)
@@ -100,5 +130,5 @@ end)
 if not ok then add("ERR: " .. tostring(err)) end
 
 local shown = {}
-for i = 1, math.min(#out, 28) do shown[#shown + 1] = out[i] end
+for i = 1, math.min(#out, 30) do shown[#shown + 1] = out[i] end
 label.Text = table.concat(shown, "\n")
