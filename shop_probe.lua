@@ -1,5 +1,5 @@
--- 通行证诊断 v3：找 "自动领取" 的正确入口
--- 只读 + 两个可选测试按钮（点了可能领取奖励，不会消耗货币）
+-- 通行证诊断 v5：监听轮换事件（ItemsAvailable / ItemsUpdated）+ 多返回值 + 参数试探
+-- 只读；「试参数」按钮最多就是尝试领奖
 
 local RS = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
@@ -7,21 +7,24 @@ local LP = Players.LocalPlayer
 
 local out = {}
 local label
+local t0 = os.clock()
 local function add(s)
-    out[#out + 1] = tostring(s)
-    print("[bp3] " .. tostring(s))
+    local line = string.format("%5.1fs %s", os.clock() - t0, tostring(s))
+    out[#out + 1] = line
+    if #out > 26 then table.remove(out, 1) end
+    print("[bp5] " .. line)
     if label then label.Text = table.concat(out, "\n") end
 end
 
 local gui = Instance.new("ScreenGui")
-gui.Name = "MLBattlepassRead3"
+gui.Name = "MLBattlepassRead5"
 gui.ResetOnSpawn = false
 pcall(function() gui.Parent = game:GetService("CoreGui") end)
 if not gui.Parent then gui.Parent = LP:WaitForChild("PlayerGui") end
 
 local frame = Instance.new("Frame")
-frame.Size = UDim2.new(0, 356, 0, 330)
-frame.Position = UDim2.new(0, 8, 0, 55)
+frame.Size = UDim2.new(0, 356, 0, 340)
+frame.Position = UDim2.new(0, 8, 0, 50)
 frame.BackgroundColor3 = Color3.fromRGB(26, 16, 40)
 frame.BorderSizePixel = 0
 frame.Parent = gui
@@ -39,24 +42,69 @@ label.TextYAlignment = Enum.TextYAlignment.Top
 label.Font = Enum.Font.Code
 label.Parent = frame
 
-local function brief(v, depth)
-    depth = depth or 0
-    if type(v) == "table" then
-        if depth > 1 then return "{…}" end
-        local parts = {}
-        for k, val in pairs(v) do
-            parts[#parts + 1] = tostring(k) .. "=" .. tostring(val)
-            if #parts >= 5 then break end
-        end
-        return "{" .. table.concat(parts, ",") .. "}"
-    end
-    return tostring(v)
+local function pack(...)
+    return { n = select("#", ...), ... }
 end
+
+local function dumpPack(t, skipOk)
+    local parts = {}
+    for i = skipOk and 2 or 1, t.n or #t do
+        local v = t[i]
+        if type(v) == "table" then
+            local sub = {}
+            for k, val in pairs(v) do sub[#sub + 1] = tostring(k) .. "=" .. tostring(val); if #sub >= 3 then break end end
+            parts[#parts + 1] = "{" .. table.concat(sub, ",") .. "}"
+        else
+            parts[#parts + 1] = tostring(v)
+        end
+    end
+    return table.concat(parts, " | ")
+end
+
+local function byName(name)
+    for _, o in ipairs(RS:GetDescendants()) do
+        if o.Name == name and (o:IsA("RemoteEvent") or o:IsA("RemoteFunction")) then return o end
+    end
+end
+
+local getRanks = byName("Battlepass_GetItemRanks")
+local redeem = byName("Battlepass_RedeemItem")
+local redeemed = byName("Battlepass_RedeemedItem")
+local itemsRedeemable = byName("Battlepass_ItemsRedeemable")
+local failed = byName("Battlepass_RedeemFailed")
+local itemsAvailable = byName("Battlepass_ItemsAvailable")
+local itemsUpdated = byName("Battlepass_ItemsUpdated")
+
+-- 事件监听：直接看服务端推送了什么
+local function watch(remote, tag)
+    if not remote then add(tag .. " 不存在"); return end
+    remote.OnClientEvent:Connect(function(...)
+        add("EV " .. tag .. ": " .. dumpPack(pack(...), false):sub(1, 44))
+    end)
+end
+watch(itemsAvailable, "ItemsAvailable")
+watch(itemsUpdated, "ItemsUpdated")
+if failed then
+    failed.OnClientEvent:Connect(function(...)
+        add("★ RedeemFailed: " .. dumpPack(pack(...), false):sub(1, 40))
+    end)
+end
+
+local function snapshot()
+    if getRanks then
+        add("GetItemRanks: " .. dumpPack(pack(pcall(function() return getRanks:InvokeServer() end)), true):sub(1, 44))
+    end
+    if itemsRedeemable then
+        add("ItemsRedeemable: " .. dumpPack(pack(pcall(function() return itemsRedeemable:InvokeServer() end)), true):sub(1, 44))
+    end
+end
+
+snapshot()
 
 local function button(text, x, color, onClick)
     local b = Instance.new("TextButton")
     b.Size = UDim2.new(0, 112, 0, 28)
-    b.Position = UDim2.fromOffset(8 + x * 114, 296)
+    b.Position = UDim2.fromOffset(8 + x * 114, 304)
     b.BackgroundColor3 = color
     b.Text = text
     b.TextColor3 = Color3.new(1, 1, 1)
@@ -68,80 +116,29 @@ local function button(text, x, color, onClick)
     c.Parent = b
     b.MouseButton1Click:Connect(function()
         local ok, err = pcall(onClick)
-        if not ok then add("ERR: " .. tostring(err):sub(1, 60)) end
+        if not ok then add("ERR: " .. tostring(err):sub(1, 40)) end
     end)
 end
 
-local redeemed, redeem, bp
-for _, obj in ipairs(RS:GetDescendants()) do
-    if obj.Name == "Battlepass_RedeemedItem" then redeemed = obj
-    elseif obj.Name == "Battlepass_RedeemItem" then redeem = obj end
-end
-do
-    local shared = RS:FindFirstChild("Shared")
-    local m = shared and shared:FindFirstChild("Battlepass")
-    if m then
-        local ok, res = pcall(require, m)
-        if ok then bp = res end
-    end
-end
-
--- 监听 "领取失败" 事件
-do
-    local failed
-    for _, obj in ipairs(RS:GetDescendants()) do
-        if obj.Name == "Battlepass_RedeemFailed" then failed = obj break end
-    end
-    if failed then
-        failed.OnClientEvent:Connect(function(...)
-            local a = { ... }
-            local parts = {}
-            for i = 1, math.min(#a, 3) do parts[#parts + 1] = tostring(a[i]) end
-            add("★ RedeemFailed: " .. table.concat(parts, " | "):sub(1, 50))
-        end)
-    end
-end
-
--- 读 ItemsRedeemable
-pcall(function()
-    local ir
-    for _, obj in ipairs(RS:GetDescendants()) do
-        if obj.Name == "Battlepass_ItemsRedeemable" then ir = obj break end
-    end
-    if not ir then add("没找到 ItemsRedeemable"); return end
-    local okR, res = pcall(function() return ir:InvokeServer() end)
-    if not okR then add("ItemsRedeemable 调用失败: " .. tostring(res):sub(1, 40)); return end
-    if type(res) ~= "table" then add("ItemsRedeemable 返回: " .. type(res) .. " " .. tostring(res):sub(1, 30)); return end
-    local n = 0
-    for _ in pairs(res) do n = n + 1 end
-    add("ItemsRedeemable 返回 " .. n .. " 项:")
-    local i = 0
-    for k, v in pairs(res) do
-        i = i + 1
-        if i <= 6 then add("  [" .. tostring(k) .. "] " .. brief(v)) end
-    end
+button("刷新", 0, Color3.fromRGB(70, 110, 200), function()
+    snapshot()
 end)
 
-button("试 AutoClaim", 0, Color3.fromRGB(90, 70, 200), function()
-    if not bp or type(bp.AutoClaimUnclaimedItems) ~= "function" then add("没有 AutoClaimUnclaimedItems"); return end
-    add("调用 AutoClaimUnclaimedItems() ...")
-    local ok, err = pcall(function() return bp:AutoClaimUnclaimedItems() end)
-    add(ok and "✓ 调用完成" or ("✗ " .. tostring(err):sub(1, 50)))
-end)
-
-button("再读状态", 1, Color3.fromRGB(70, 110, 200), function()
-    if redeemed then
-        for _, v in ipairs({ 8, 100, 7 }) do
-            local okA, rA = pcall(function() return redeemed:InvokeServer(v) end)
-            local okB, rB = pcall(function() return redeemed:InvokeServer(v, true) end)
-            add("Redeemed(" .. v .. ")=" .. tostring(rA) .. " / (true)=" .. tostring(rB))
+button("试参数", 1, Color3.fromRGB(180, 60, 110), function()
+    if not redeem then add("无 RedeemItem"); return end
+    local variants = { { 8, true, 2 }, { 8, 2 }, { 8, true, "B" }, { 8, true, "A" } }
+    task.spawn(function()
+        for _, v in ipairs(variants) do
+            local args = {}
+            for i = 1, #v do args[i] = v[i] end
+            add("Fire(" .. dumpPack(pack(table.unpack(args)), false):sub(1, 24) .. ")")
+            pcall(function() redeem:FireServer(table.unpack(args)) end)
+            task.wait(0.6)
         end
-    end
+        add("==== 试完 ====")
+    end)
 end)
 
-button("领 8(付费)", 2, Color3.fromRGB(180, 60, 110), function()
-    if not redeem then add("没有 RedeemItem"); return end
-    add("FireServer(8, true) ...")
-    local ok, err = pcall(function() return redeem:FireServer(8, true) end)
-    add(ok and "✓ 已发送" or ("✗ " .. tostring(err):sub(1, 50)))
+button("关闭", 2, Color3.fromRGB(70, 70, 80), function()
+    if gui then gui:Destroy() end
 end)
