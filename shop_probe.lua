@@ -1,5 +1,5 @@
--- 蛋商店扩充 · 探针 v2：只看 Pets 模块的键 + Pets_* remote + Client 相关模块
--- 只读；无 hook；面板显示
+-- 蛋商店扩充 · 探针 v3：Pets 里只挑"蛋相关"的键 + Pets_* remote + Client 相关
+-- 只读；无 hook
 
 local RS = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
@@ -9,29 +9,31 @@ local out = {}
 local label
 local function add(s)
     out[#out + 1] = tostring(s)
-    print("[egg2] " .. out[#out])
+    print("[egg3] " .. out[#out])
     if label then label.Text = table.concat(out, "\n") end
 end
 
-local function addWrap(prefix, text)
+local function addWrap(prefix, text, maxLines)
     text = tostring(text)
-    local i, first = 1, true
+    local i, first, n = 1, true, 0
     while i <= #text do
-        add((first and prefix or string.rep(" ", #prefix)) .. text:sub(i, i + 45))
-        i = i + 46
+        if maxLines and n >= maxLines then add("  …(省略)"); break end
+        add((first and prefix or string.rep(" ", #prefix)) .. text:sub(i, i + 44))
+        i = i + 45
         first = false
+        n = n + 1
     end
 end
 
 local gui = Instance.new("ScreenGui")
-gui.Name = "MLEggProbe2"
+gui.Name = "MLEggProbe3"
 gui.ResetOnSpawn = false
 pcall(function() gui.Parent = game:GetService("CoreGui") end)
 if not gui.Parent then gui.Parent = LP:WaitForChild("PlayerGui") end
 
 local frame = Instance.new("Frame")
-frame.Size = UDim2.new(0, 360, 0, 300)
-frame.Position = UDim2.new(0, 8, 0, 55)
+frame.Size = UDim2.new(0, 360, 0, 320)
+frame.Position = UDim2.new(0, 8, 0, 50)
 frame.BackgroundColor3 = Color3.fromRGB(26, 16, 40)
 frame.BorderSizePixel = 0
 frame.Parent = gui
@@ -50,25 +52,27 @@ label.Font = Enum.Font.Code
 label.Parent = frame
 
 local ok, err = pcall(function()
-    -- 1) Pets 模块
     local shared = RS:FindFirstChild("Shared")
     local petsMod = shared and shared:FindFirstChild("Pets")
-    if not petsMod then add("✗ 无 Shared.Pets"); return end
-    add("Pets : " .. petsMod.ClassName)
-
-    local okR, pets = pcall(require, petsMod)
-    if not okR or type(pets) ~= "table" then
-        add("✗ require 失败: " .. tostring(pets):sub(1, 44))
-    else
-        local keys = {}
-        for k, v in pairs(pets) do
-            keys[#keys + 1] = tostring(k) .. ":" .. type(v)
+    if petsMod then
+        local okR, pets = pcall(require, petsMod)
+        if okR and type(pets) == "table" then
+            local hit = {}
+            for k, v in pairs(pets) do
+                local low = string.lower(tostring(k))
+                if string.find(low, "egg") or string.find(low, "price") or string.find(low, "slot")
+                    or string.find(low, "variant") or string.find(low, "rarity") then
+                    hit[#hit + 1] = tostring(k) .. ":" .. type(v)
+                end
+            end
+            table.sort(hit)
+            add("Pets 含 egg/price/slot/variant/rarity 的键(" .. #hit .. "):")
+            addWrap("  ", table.concat(hit, ", "), 5)
+        else
+            add("✗ require(Pets) 失败")
         end
-        table.sort(keys)
-        addWrap("Pets键(" .. #keys .. "): ", table.concat(keys, ","))
     end
 
-    -- 2) Pets_* remote
     local rn = {}
     for _, o in ipairs(RS:GetDescendants()) do
         local cn = o.ClassName
@@ -77,9 +81,9 @@ local ok, err = pcall(function()
         end
     end
     table.sort(rn)
-    addWrap("Pets_* remote(" .. #rn .. "): ", table.concat(rn, ","))
+    add("Pets_* remote(" .. #rn .. "):")
+    addWrap("  ", table.concat(rn, ", "), 4)
 
-    -- 3) Client 里与蛋/宠物有关的模块
     local client = RS:FindFirstChild("Client")
     if client then
         local hit = {}
@@ -89,12 +93,13 @@ local ok, err = pcall(function()
                 hit[#hit + 1] = c.Name
             end
         end
-        addWrap("Client 相关(" .. #hit .. "): ", (#hit > 0 and table.concat(hit, ",") or "无"))
+        add("Client 相关(" .. #hit .. "): ")
+        addWrap("  ", (#hit > 0 and table.concat(hit, ", ") or "无"), 3)
     end
 end)
 
 if not ok then add("ERR: " .. tostring(err)) end
 
 local shown = {}
-for i = 1, math.min(#out, 26) do shown[#shown + 1] = out[i] end
+for i = 1, math.min(#out, 28) do shown[#shown + 1] = out[i] end
 label.Text = table.concat(shown, "\n")
