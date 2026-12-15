@@ -1,4 +1,4 @@
--- 蛋商店扩充 · 探针 v6：从 PetShop 的 7171 项物品表里筛出蛋 + 看字段
+-- 蛋商店扩充 · 探针 v7：对比"在售蛋"与"非卖品蛋"的字段，找价格/在售标记
 -- 只读；无 hook
 
 local RS = game:GetService("ReplicatedStorage")
@@ -9,7 +9,7 @@ local out = {}
 local label
 local function add(s)
     out[#out + 1] = tostring(s)
-    print("[egg6] " .. out[#out])
+    print("[egg7] " .. out[#out])
     if label then label.Text = table.concat(out, "\n") end
 end
 
@@ -26,14 +26,14 @@ local function addWrap(prefix, text, maxLines)
 end
 
 local gui = Instance.new("ScreenGui")
-gui.Name = "MLEggProbe6"
+gui.Name = "MLEggProbe7"
 gui.ResetOnSpawn = false
 pcall(function() gui.Parent = game:GetService("CoreGui") end)
 if not gui.Parent then gui.Parent = LP:WaitForChild("PlayerGui") end
 
 local frame = Instance.new("Frame")
-frame.Size = UDim2.new(0, 360, 0, 320)
-frame.Position = UDim2.new(0, 8, 0, 50)
+frame.Size = UDim2.new(0, 360, 0, 330)
+frame.Position = UDim2.new(0, 8, 0, 45)
 frame.BackgroundColor3 = Color3.fromRGB(26, 16, 40)
 frame.BorderSizePixel = 0
 frame.Parent = gui
@@ -72,6 +72,16 @@ local function upvaluesOf(fn)
     return list
 end
 
+local function fieldsOf(v)
+    if type(v) ~= "table" then return "(" .. type(v) .. ")" end
+    local f = {}
+    for k, val in pairs(v) do
+        f[#f + 1] = tostring(k) .. "=" .. tostring(val):sub(1, 14)
+    end
+    table.sort(f)
+    return table.concat(f, ",")
+end
+
 local ok, err = pcall(function()
     local client = RS:FindFirstChild("Client")
     local guiMod = client and client:FindFirstChild("Gui")
@@ -80,47 +90,37 @@ local ok, err = pcall(function()
     local okG, shop = pcall(function() return guiLib:Get("PetShop") end)
     if not okG or type(shop) ~= "table" then add("✗ Get(PetShop) 失败"); return end
 
-    local uvs = upvaluesOf(shop.BuyEggCoins)
-    local data = uvs[1]
-    if type(data) ~= "table" then add("✗ BuyEggCoins 的 upvalue[1] 不是表"); return end
+    local data = upvaluesOf(shop.BuyEggCoins)[1]
+    if type(data) ~= "table" then add("✗ upvalue 不是表"); return end
 
-    local total = 0
-    for _ in pairs(data) do total = total + 1 end
-    add("物品表大小: " .. total)
-
-    -- 筛 Egg
-    local eggs = {}
-    for k, v in pairs(data) do
-        local ks = tostring(k)
-        if string.find(string.lower(ks), "egg") then
-            eggs[#eggs + 1] = ks
-        end
-    end
-    table.sort(eggs)
-    add("含 egg 的键(" .. #eggs .. "):")
-    addWrap("  ", table.concat(eggs, ","), 4)
-
-    -- 第一个蛋的字段
-    if eggs[1] then
-        local v = data[eggs[1]]
-        add("样本 " .. eggs[1] .. " -> " .. type(v))
+    -- 对比样本
+    for _, name in ipairs({ "StarEgg", "JungleEgg", "ChristmasEgg", "CrystalEgg", "DesertEgg", "AetherEgg" }) do
+        local v = data[name]
+        add(name .. " -> " .. type(v))
         if type(v) == "table" then
-            local fields = {}
-            for fk, fv in pairs(v) do
-                local s = tostring(fk) .. "="
-                if type(fv) == "table" then
-                    local t = {}
-                    for k2, v2 in pairs(fv) do t[#t + 1] = tostring(k2) .. ":" .. tostring(v2); if #t >= 3 then break end end
-                    s = s .. "{" .. table.concat(t, ","):sub(1, 24) .. "}"
-                else
-                    s = s .. tostring(fv):sub(1, 20)
-                end
-                fields[#fields + 1] = s
-            end
-            table.sort(fields)
-            addWrap("  字段: ", table.concat(fields, ", "), 5)
+            addWrap("  ", fieldsOf(v), 3)
         end
     end
+
+    -- 统计：所有 egg 条目里，带某个"可疑价格字段"的有几个
+    local suspects = { "Price", "CoinPrice", "Currency", "CurrencyType", "Cost", "ShopPrice", "GoldPrice", "CrystalPrice" }
+    local found = {}
+    local eggCount = 0
+    local fieldNames = {}
+    for k, v in pairs(data) do
+        if string.find(string.lower(tostring(k)), "egg") and type(v) == "table" then
+            eggCount = eggCount + 1
+            for fk in pairs(v) do
+                fieldNames[tostring(fk)] = (fieldNames[tostring(fk)] or 0) + 1
+            end
+        end
+    end
+    add("")
+    add("蛋条目数: " .. eggCount)
+    local fn = {}
+    for k, n in pairs(fieldNames) do fn[#fn + 1] = k .. "×" .. n end
+    table.sort(fn)
+    addWrap("蛋字段频次: ", table.concat(fn, ", "), 4)
 end)
 
 if not ok then add("ERR: " .. tostring(err)) end
