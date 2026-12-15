@@ -1,25 +1,25 @@
--- 家具接口 v13：只列 Housing_* 的全部动作
--- 无 hook、无 require、无购买
+-- 通行证领取诊断（只读；无 hook；结果显示在屏幕面板）
+-- 目的：看 GetItemRanks 返回几项、每项是什么；以及 RedeemedItem 的返回值形态
 
 local RS = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
 local LP = Players.LocalPlayer
 
-local lines = {}
+local out = {}
 local function add(s)
-    lines[#lines + 1] = tostring(s)
-    print("[v13] " .. tostring(s))
+    out[#out + 1] = tostring(s)
+    print("[bp] " .. tostring(s))
 end
 
 local gui = Instance.new("ScreenGui")
-gui.Name = "MLv13"
+gui.Name = "MLBattlepassRead"
 gui.ResetOnSpawn = false
 pcall(function() gui.Parent = game:GetService("CoreGui") end)
 if not gui.Parent then gui.Parent = LP:WaitForChild("PlayerGui") end
 
 local frame = Instance.new("Frame")
-frame.Size = UDim2.new(0, 350, 0, 330)
-frame.Position = UDim2.new(0, 8, 0, 55)
+frame.Size = UDim2.new(0, 350, 0, 300)
+frame.Position = UDim2.new(0, 8, 0, 60)
 frame.BackgroundColor3 = Color3.fromRGB(26, 16, 40)
 frame.BorderSizePixel = 0
 frame.Parent = gui
@@ -30,41 +30,60 @@ label.Position = UDim2.fromOffset(7, 7)
 label.BackgroundTransparency = 1
 label.Text = "读取中…"
 label.TextColor3 = Color3.fromRGB(225, 220, 240)
-label.TextSize = 9
+label.TextSize = 11
 label.TextWrapped = true
 label.TextXAlignment = Enum.TextXAlignment.Left
 label.TextYAlignment = Enum.TextYAlignment.Top
 label.Font = Enum.Font.Code
 label.Parent = frame
 
-local ok, err = pcall(function()
-    local names = {}
+local function findRemote(name)
     for _, obj in ipairs(RS:GetDescendants()) do
-        local cn = obj.ClassName
-        if cn == "RemoteEvent" or cn == "RemoteFunction" then
-            local short = string.match(obj.Name, "^Housing_(.+)$")
-            if short then names[#names + 1] = short .. ":" .. (cn == "RemoteFunction" and "F" or "E") end
+        if obj.Name == name and (obj:IsA("RemoteFunction") or obj:IsA("RemoteEvent")) then
+            return obj
+        end
+    end
+end
+
+local ok, err = pcall(function()
+    local getRanks = findRemote("Battlepass_GetItemRanks")
+    local redeemed = findRemote("Battlepass_RedeemedItem")
+    local hasPremium = findRemote("Battlepass_HasPremium")
+
+    add("GetItemRanks: " .. (getRanks and getRanks.ClassName or "未找到"))
+    add("RedeemedItem: " .. (redeemed and redeemed.ClassName or "未找到"))
+
+    if hasPremium then
+        local okp, p = pcall(function() return hasPremium:InvokeServer() end)
+        add("HasPremium: " .. tostring(p) .. " ok=" .. tostring(okp))
+    end
+
+    if getRanks then
+        local results = { pcall(function() return getRanks:InvokeServer() end) }
+        add("pcall 返回 " .. #results .. " 个值（第1个是 ok）:")
+        for i = 1, #results do
+            local v = results[i]
+            if type(v) == "table" then
+                local parts = {}
+                for k, val in pairs(v) do
+                    parts[#parts + 1] = tostring(k) .. "=" .. tostring(val)
+                end
+                add("  [" .. i .. "] table{" .. table.concat(parts, ", "):sub(1, 62) .. "}")
+            else
+                add("  [" .. i .. "] " .. tostring(v))
+            end
         end
     end
 
-    table.sort(names)
-    add("Housing 动作(" .. #names .. ")：")
-
-    -- 每行放 3 个
-    local line = ""
-    local count = 0
-    for _, n in ipairs(names) do
-        local piece = n .. "  "
-        if #line + #piece > 46 then
-            add("  " .. line)
-            line = ""
-        end
-        line = line .. piece
-        count = count + 1
+    if redeemed then
+        local rg = {}
+        local okG, res = pcall(function() return redeemed:InvokeServer(1) end)
+        add("RedeemedItem(1) -> " .. tostring(res) .. " ok=" .. tostring(okG))
+        local okG2, res2 = pcall(function() return redeemed:InvokeServer(1, true) end)
+        add("RedeemedItem(1,true) -> " .. tostring(res2) .. " ok=" .. tostring(okG2))
     end
-    if line ~= "" then add("  " .. line) end
 end)
 
 if not ok then add("ERR: " .. tostring(err)) end
 
-label.Text = table.concat(lines, "\n")
+label.Text = table.concat(out, "\n")
