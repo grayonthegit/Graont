@@ -1,4 +1,4 @@
--- 蛋商店扩充 · 探针 v5：解剖 Client.Gui 的 PetShop 模块，找蛋列表+价格
+-- 蛋商店扩充 · 探针 v6：从 PetShop 的 7171 项物品表里筛出蛋 + 看字段
 -- 只读；无 hook
 
 local RS = game:GetService("ReplicatedStorage")
@@ -9,7 +9,7 @@ local out = {}
 local label
 local function add(s)
     out[#out + 1] = tostring(s)
-    print("[egg5] " .. out[#out])
+    print("[egg6] " .. out[#out])
     if label then label.Text = table.concat(out, "\n") end
 end
 
@@ -26,7 +26,7 @@ local function addWrap(prefix, text, maxLines)
 end
 
 local gui = Instance.new("ScreenGui")
-gui.Name = "MLEggProbe5"
+gui.Name = "MLEggProbe6"
 gui.ResetOnSpawn = false
 pcall(function() gui.Parent = game:GetService("CoreGui") end)
 if not gui.Parent then gui.Parent = LP:WaitForChild("PlayerGui") end
@@ -72,57 +72,53 @@ local function upvaluesOf(fn)
     return list
 end
 
-local function brief(v)
-    if type(v) == "table" then
-        local parts = {}
-        for k, val in pairs(v) do
-            parts[#parts + 1] = tostring(k) .. "=" .. tostring(val)
-            if #parts >= 3 then break end
-        end
-        return "{" .. table.concat(parts, ", "):sub(1, 36) .. "}"
-    end
-    if type(v) == "string" then return '"' .. v:sub(1, 16) .. '"' end
-    if type(v) == "userdata" then
-        local ok, n = pcall(function() return v.Name end)
-        return ok and ("Inst:" .. tostring(n)) or "userdata"
-    end
-    return tostring(v)
-end
-
 local ok, err = pcall(function()
     local client = RS:FindFirstChild("Client")
     local guiMod = client and client:FindFirstChild("Gui")
-    if not guiMod then add("✗ 无 Client.Gui"); return end
     local okR, guiLib = pcall(require, guiMod)
     if not okR or type(guiLib) ~= "table" then add("✗ require(Gui) 失败"); return end
-
     local okG, shop = pcall(function() return guiLib:Get("PetShop") end)
-    if not okG or type(shop) ~= "table" then add("✗ Get(PetShop) 失败: " .. tostring(shop):sub(1, 30)); return end
+    if not okG or type(shop) ~= "table" then add("✗ Get(PetShop) 失败"); return end
 
-    local keys = {}
-    for k, v in pairs(shop) do keys[#keys + 1] = tostring(k) .. ":" .. type(v) end
-    table.sort(keys)
-    addWrap("PetShop 键(" .. #keys .. "): ", table.concat(keys, ","), 3)
+    local uvs = upvaluesOf(shop.BuyEggCoins)
+    local data = uvs[1]
+    if type(data) ~= "table" then add("✗ BuyEggCoins 的 upvalue[1] 不是表"); return end
 
-    -- 逐个函数看 upvalue
-    for _, name in ipairs({ "BuyEggCoins", "BuyEggCrystals", "Init", "Show", "RunPreviewModel" }) do
-        local fn = shop[name]
-        if type(fn) == "function" then
-            local uvs = upvaluesOf(fn)
-            local parts = {}
-            for i = 1, math.min(#uvs, 8) do
-                parts[#parts + 1] = i .. ":" .. type(uvs[i])
-            end
-            add(name .. " uv(" .. #uvs .. "): " .. table.concat(parts, " "))
-            -- 表类型的 upvalue 展开一点
-            for i = 1, math.min(#uvs, 8) do
-                local v = uvs[i]
-                if type(v) == "table" then
-                    local n = 0
-                    for _ in pairs(v) do n = n + 1 end
-                    add("   uv" .. i .. " table(" .. n .. ") " .. brief(v))
+    local total = 0
+    for _ in pairs(data) do total = total + 1 end
+    add("物品表大小: " .. total)
+
+    -- 筛 Egg
+    local eggs = {}
+    for k, v in pairs(data) do
+        local ks = tostring(k)
+        if string.find(string.lower(ks), "egg") then
+            eggs[#eggs + 1] = ks
+        end
+    end
+    table.sort(eggs)
+    add("含 egg 的键(" .. #eggs .. "):")
+    addWrap("  ", table.concat(eggs, ","), 4)
+
+    -- 第一个蛋的字段
+    if eggs[1] then
+        local v = data[eggs[1]]
+        add("样本 " .. eggs[1] .. " -> " .. type(v))
+        if type(v) == "table" then
+            local fields = {}
+            for fk, fv in pairs(v) do
+                local s = tostring(fk) .. "="
+                if type(fv) == "table" then
+                    local t = {}
+                    for k2, v2 in pairs(fv) do t[#t + 1] = tostring(k2) .. ":" .. tostring(v2); if #t >= 3 then break end end
+                    s = s .. "{" .. table.concat(t, ","):sub(1, 24) .. "}"
+                else
+                    s = s .. tostring(fv):sub(1, 20)
                 end
+                fields[#fields + 1] = s
             end
+            table.sort(fields)
+            addWrap("  字段: ", table.concat(fields, ", "), 5)
         end
     end
 end)
