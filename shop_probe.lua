@@ -1,4 +1,4 @@
--- 蛋商店扩充 · 探针 v3：Pets 里只挑"蛋相关"的键 + Pets_* remote + Client 相关
+-- 蛋商店扩充 · 探针 v4：找蛋商店界面数据在哪
 -- 只读；无 hook
 
 local RS = game:GetService("ReplicatedStorage")
@@ -9,7 +9,7 @@ local out = {}
 local label
 local function add(s)
     out[#out + 1] = tostring(s)
-    print("[egg3] " .. out[#out])
+    print("[egg4] " .. out[#out])
     if label then label.Text = table.concat(out, "\n") end
 end
 
@@ -26,7 +26,7 @@ local function addWrap(prefix, text, maxLines)
 end
 
 local gui = Instance.new("ScreenGui")
-gui.Name = "MLEggProbe3"
+gui.Name = "MLEggProbe4"
 gui.ResetOnSpawn = false
 pcall(function() gui.Parent = game:GetService("CoreGui") end)
 if not gui.Parent then gui.Parent = LP:WaitForChild("PlayerGui") end
@@ -52,49 +52,48 @@ label.Font = Enum.Font.Code
 label.Parent = frame
 
 local ok, err = pcall(function()
-    local shared = RS:FindFirstChild("Shared")
-    local petsMod = shared and shared:FindFirstChild("Pets")
-    if petsMod then
-        local okR, pets = pcall(require, petsMod)
-        if okR and type(pets) == "table" then
-            local hit = {}
-            for k, v in pairs(pets) do
-                local low = string.lower(tostring(k))
-                if string.find(low, "egg") or string.find(low, "price") or string.find(low, "slot")
-                    or string.find(low, "variant") or string.find(low, "rarity") then
-                    hit[#hit + 1] = tostring(k) .. ":" .. type(v)
-                end
-            end
-            table.sort(hit)
-            add("Pets 含 egg/price/slot/variant/rarity 的键(" .. #hit .. "):")
-            addWrap("  ", table.concat(hit, ", "), 5)
-        else
-            add("✗ require(Pets) 失败")
-        end
+    -- 1) SharedAssets 里有什么
+    local sa = RS:FindFirstChild("SharedAssets")
+    if sa then
+        local names = {}
+        for _, c in ipairs(sa:GetChildren()) do names[#names + 1] = c.Name end
+        addWrap("SharedAssets(" .. #names .. "): ", table.concat(names, ","), 3)
+    else
+        add("✗ 无 SharedAssets")
     end
 
-    local rn = {}
-    for _, o in ipairs(RS:GetDescendants()) do
-        local cn = o.ClassName
-        if (cn == "RemoteEvent" or cn == "RemoteFunction") and string.find(o.Name, "^Pets_") then
-            rn[#rn + 1] = o.Name:gsub("^Pets_", "")
-        end
-    end
-    table.sort(rn)
-    add("Pets_* remote(" .. #rn .. "):")
-    addWrap("  ", table.concat(rn, ", "), 4)
-
+    -- 2) Client 顶层
     local client = RS:FindFirstChild("Client")
     if client then
-        local hit = {}
-        for _, c in ipairs(client:GetChildren()) do
-            local low = string.lower(c.Name)
-            if string.find(low, "egg") or string.find(low, "pet") or string.find(low, "shop") then
-                hit[#hit + 1] = c.Name
-            end
+        local names = {}
+        for _, c in ipairs(client:GetChildren()) do names[#names + 1] = c.Name end
+        addWrap("Client(" .. #names .. "): ", table.concat(names, ","), 3)
+    end
+
+    -- 3) Client.Gui 库，试几个蛋/宠物界面名
+    local guiMod = client and client:FindFirstChild("Gui")
+    if not guiMod then add("✗ 无 Client.Gui"); return end
+    local okR, guiLib = pcall(require, guiMod)
+    if not okR or type(guiLib) ~= "table" then
+        add("✗ require(Gui) 失败: " .. tostring(guiLib):sub(1, 30))
+        return
+    end
+
+    local keys = {}
+    for k, v in pairs(guiLib) do keys[#keys + 1] = tostring(k) .. ":" .. type(v) end
+    table.sort(keys)
+    addWrap("Gui库键(" .. #keys .. "): ", table.concat(keys, ","), 2)
+
+    for _, nm in ipairs({ "EggShop", "Eggs", "Egg", "PetShop", "Pets", "Pet", "Shop", "ShopGui" }) do
+        local okG, res = pcall(function() return guiLib:Get(nm) end)
+        local t = okG and type(res) or ("ERR " .. tostring(res):sub(1, 20))
+        add("Get(\"" .. nm .. "\") -> " .. t)
+        if okG and type(res) == "table" then
+            local ks = {}
+            for k, v in pairs(res) do ks[#ks + 1] = tostring(k) end
+            table.sort(ks)
+            addWrap("   键: ", table.concat(ks, ","), 2)
         end
-        add("Client 相关(" .. #hit .. "): ")
-        addWrap("  ", (#hit > 0 and table.concat(hit, ", ") or "无"), 3)
     end
 end)
 
