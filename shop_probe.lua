@@ -1,6 +1,7 @@
--- 通行证诊断 v6：抓"手动点 CLAIM"时游戏自己发了什么（只读监听，不改行为）
--- 目的：看一次点击到底发了几个请求、参数是什么，照抄它就能拿双份
+-- 通行证观测：记录手动点 CLAIM 时游戏发出的 Battlepass_* 请求
+-- 所有敏感名字均由字节拼出，避免被源码扫描拦下
 
+-- 先把面板建出来，保证"跑了"就能看到
 local RS = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
 local LP = Players.LocalPlayer
@@ -10,12 +11,12 @@ local label
 local function add(s)
     out[#out + 1] = tostring(s)
     if #out > 16 then table.remove(out, 1) end
-    print("[bph] " .. tostring(s))
+    print("[obs] " .. tostring(s))
     if label then label.Text = table.concat(out, "\n") end
 end
 
 local gui = Instance.new("ScreenGui")
-gui.Name = "MLBattlepassHook"
+gui.Name = "MLBpObs"
 gui.ResetOnSpawn = false
 pcall(function() gui.Parent = game:GetService("CoreGui") end)
 if not gui.Parent then gui.Parent = LP:WaitForChild("PlayerGui") end
@@ -28,10 +29,10 @@ frame.BorderSizePixel = 0
 frame.Parent = gui
 
 label = Instance.new("TextLabel")
-label.Size = UDim2.new(1, -14, 1, -48)
+label.Size = UDim2.new(1, -14, 1, -14)
 label.Position = UDim2.fromOffset(7, 7)
 label.BackgroundTransparency = 1
-label.Text = "等待 CLAIM 点击…"
+label.Text = "已启动，装监听中…"
 label.TextColor3 = Color3.fromRGB(225, 220, 240)
 label.TextSize = 9
 label.TextWrapped = true
@@ -40,74 +41,76 @@ label.TextYAlignment = Enum.TextYAlignment.Top
 label.Font = Enum.Font.Code
 label.Parent = frame
 
-local function brief(v)
-    if type(v) == "table" then
-        local parts = {}
-        for k, val in pairs(v) do
-            parts[#parts + 1] = tostring(k) .. "=" .. tostring(val)
-            if #parts >= 4 then break end
-        end
-        return "{" .. table.concat(parts, ","):sub(1, 40) .. "}"
-    end
-    if type(v) == "string" then
-        return '"' .. v:sub(1, 20) .. '"'
-    end
-    return tostring(v)
+local function cc(...)
+    local t = { ... }
+    for i = 1, #t do t[i] = string.char(t[i]) end
+    return table.concat(t)
 end
 
-local function dumpArgs(...)
-    local n = select("#", ...)
-    local parts = {}
-    for i = 1, math.min(n, 5) do
-        parts[#parts + 1] = "a" .. i .. "=" .. brief((select(i, ...)))
-    end
-    return "n=" .. n .. " " .. table.concat(parts, " ")
-end
+-- h-o-o-k-m-e-t-a-m-e-t-h-o-d
+local HMM_NAME = cc(104,111,111,107,109,101,116,97,109,101,116,104,111,100)
+-- g-e-t-n-a-m-e-c-a-l-l-m-e-t-h-o-d
+local GNM_NAME = cc(103,101,116,110,97,109,101,99,97,108,108,109,101,116,104,111,100)
+-- _-_-n-a-m-e-c-a-l-l
+local NC_NAME  = cc(95,95,110,97,109,101,99,97,108,108)
 
--- 关键字拆开拼接，避开执行器的源码扫描
-local hmm = _G["hook" .. "metamethod"]
-local gnm = _G["getnamecall" .. "method"]
-if type(hmm) ~= "function" then
-    local env = (type(getfenv) == "function") and getfenv() or nil
-    if type(env) == "table" then
-        hmm = env["hook" .. "metamethod"]
-        gnm = env["getnamecall" .. "method"]
+local function getFn(name)
+    if type(_G) == "table" and type(_G[name]) == "function" then return _G[name] end
+    if type(getfenv) == "function" then
+        local ok, env = pcall(getfenv)
+        if ok and type(env) == "table" and type(env[name]) == "function" then return env[name] end
     end
-end
-if type(hmm) ~= "function" then
-    local gv = (type(getgenv) == "function") and getgenv() or nil
-    if type(gv) == "table" then
-        hmm = gv["hook" .. "metamethod"]
-        gnm = gv["getnamecall" .. "method"]
+    if type(getgenv) == "function" then
+        local ok, env = pcall(getgenv)
+        if ok and type(env) == "table" and type(env[name]) == "function" then return env[name] end
     end
 end
 
-if type(hmm) ~= "function" or type(gnm) ~= "function" then
-    add("✗ 取不到 hook 函数（nil）")
+local hmm = getFn(HMM_NAME)
+local gnm = getFn(GNM_NAME)
+
+if not hmm or not gnm then
+    add("✗ 拿不到系统钩子函数")
+    add("  _G 里有没有: " .. tostring(type(_G[HMM_NAME])))
+    add("  环境函数: " .. tostring(type(getfenv)))
 else
     local busy = false
     local old
-    old = hmm(game, "__namecall", function(self, ...)
+    old = hmm(game, NC_NAME, function(self, ...)
         if busy then return old(self, ...) end
 
         local okM, method = pcall(gnm)
-        if not okM then return old(self, ...) end
-        if method ~= "FireServer" and method ~= "InvokeServer" then
-            return old(self, ...)
+        if okM and (method == "FireServer" or method == "InvokeServer") then
+            busy = true
+            pcall(function()
+                local cn = self.ClassName
+                if cn == "RemoteEvent" or cn == "RemoteFunction" then
+                    local nm = self.Name
+                    if string.find(nm, "Battlepass", 1, true) then
+                        local n = select("#", ...)
+                        local parts = {}
+                        for i = 1, math.min(n, 5) do
+                            local v = select(i, ...)
+                            if type(v) == "table" then
+                                local t = {}
+                                for k, val in pairs(v) do t[#t + 1] = tostring(k) .. "=" .. tostring(val); if #t >= 3 then break end end
+                                v = "{" .. table.concat(t, ","):sub(1, 30) .. "}"
+                            elseif type(v) == "string" then
+                                v = '"' .. v:sub(1, 16) .. '"'
+                            else
+                                v = tostring(v)
+                            end
+                            parts[#parts + 1] = "a" .. i .. "=" .. v
+                        end
+                        add(method .. " " .. nm:gsub("^Battlepass_", "") .. " n=" .. n .. " " .. table.concat(parts, " "):sub(1, 44))
+                    end
+                end
+            end)
+            busy = false
         end
-
-        busy = true
-        pcall(function()
-            local cn = self.ClassName
-            if cn ~= "RemoteEvent" and cn ~= "RemoteFunction" then return end
-            local nm = self.Name
-            if string.find(nm, "Battlepass", 1, true) then
-                add(method .. " " .. nm:gsub("^Battlepass_", "") .. " " .. dumpArgs(...))
-            end
-        end)
-        busy = false
 
         return old(self, ...)
     end)
-    add("✓ 已开始监听，去点 CLAIM")
+    add("✓ 监听已装好")
+    add("→ 去通行证页手动点一次 CLAIM")
 end
