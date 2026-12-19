@@ -1,17 +1,18 @@
--- ws.lua  Winterfall snowstorm mechanic probe (read-only, sync, <8KB)
+-- np3.lua  North Pole phase 2 read-only probe (sync, no yield)
 local RS=game:GetService("ReplicatedStorage")
 local WS=game:GetService("Workspace")
 local LP=game:GetService("Players").LocalPlayer
+local PG=LP:FindFirstChild("PlayerGui")
 
 local sg=Instance.new("ScreenGui")
-sg.Name="WSProbe"
+sg.Name="NP3Probe"
 sg.ResetOnSpawn=false
 pcall(function() sg.Parent=game:GetService("CoreGui") end)
-if not sg.Parent then sg.Parent=LP:WaitForChild("PlayerGui") end
+if not sg.Parent then sg.Parent=PG end
 local fr=Instance.new("Frame")
-fr.Size=UDim2.new(0,358,0,412)
-fr.Position=UDim2.new(0,8,0,50)
-fr.BackgroundColor3=Color3.fromRGB(20,14,34)
+fr.Size=UDim2.new(0,358,0,418)
+fr.Position=UDim2.new(0,8,0,40)
+fr.BackgroundColor3=Color3.fromRGB(18,12,32)
 fr.BorderSizePixel=0
 fr.Parent=sg
 local lb=Instance.new("TextLabel")
@@ -26,7 +27,6 @@ lb.TextXAlignment=Enum.TextXAlignment.Left
 lb.TextYAlignment=Enum.TextYAlignment.Top
 lb.Text="scanning..."
 lb.Parent=fr
-
 local function btn(tx,x)
   local b=Instance.new("TextButton")
   b.Size=UDim2.new(0,56,0,26)
@@ -52,176 +52,172 @@ end
 
 local function attrs(o)
   local ok,a=pcall(function() return o:GetAttributes() end)
-  if not ok or type(a)~="table" then return "" end
+  if not ok or type(a)~="table" then return nil end
   local p={}
   for k,v in pairs(a) do p[#p+1]=tostring(k).."="..tostring(v) end
-  if #p==0 then return "" end
-  return "["..table.concat(p," ").."]"
+  if #p==0 then return nil end
+  return table.concat(p," ")
 end
 
-local function rel(o,root,n)
-  local p,c={},o,0
-  while c and c~=root and n and c~=WS do p[#p+1]=c.Name c=c.Parent n=n-1 end
-  local q={}
-  for i=#p,1,-1 do q[#q+1]=p[i] end
-  return table.concat(q,"/")
-end
-
-local function pv(o)
-  local s=o.ClassName
-  if o:IsA("BasePart") then
-    local p=o.Position
-    local z=o.Size
-    s=s..string.format(" @%.0f,%.0f,%.0f sz%.0fx%.0fx%.0f",p.X,p.Y,p.Z,z.X,z.Y,z.Z)
-    if o.Transparency>0.05 then s=s.." tr"..string.format("%.1f",o.Transparency) end
-    if not o.CanCollide then s=s.." nc" end
+local function pos(d)
+  if d:IsA("BasePart") then
+    local p=d.Position
+    return string.format(" @%.0f,%.0f,%.0f",p.X,p.Y,p.Z)
   end
-  local a=attrs(o)
-  if a~="" then s=s.." "..a end
-  return s
+  return ""
 end
 
-local function vals(o,cap)
-  local out,n={},0
-  local ok,ks=pcall(function() return o:GetChildren() end)
-  if not ok then return "" end
-  for _,c in ipairs(ks) do
-    n=n+1
-    if cap and n>cap then out[#out+1]="..." break end
-    local extra=""
-    local okV,v=pcall(function() return c.Value end)
-    if okV and (type(v)=="number" or type(v)=="string" or type(v)=="boolean") then extra="="..tostring(v) end
-    out[#out+1]=c.Name..":"..c.ClassName..extra
-  end
-  return table.concat(out,", ")
+local function has(s)
+  s=tostring(s):lower()
+  local k={"event","skill","throw","present","attack","action","use","aim","click","fire","reindeer","sleigh","klaus","qte","tap"}
+  for i=1,#k do if s:find(k[i],1,true) then return true end end
+  return false
 end
 
-local function desc(root,cap)
-  if not root then return end
+add("PID="..game.PlaceId.." MID="..tostring(WS:GetAttribute("MissionId")))
+add("PLR: "..tostring(attrs(LP) or "none"))
+add("WSa: "..tostring(attrs(WS) or "none"))
+add("cap: fs="..type(firesignal).." VU="..type(VirtualUser).." m1="..type(mouse1click))
+
+local mount=WS:FindFirstChild("SleighReindeerMount")
+add("Mount: "..(mount and (mount.ClassName..pos(mount)) or "nil").." attr="..tostring(mount and attrs(mount) or "none"))
+if mount then
   local n=0
-  add("-- "..root.Name.." ["..root.ClassName.."] "..pv(root))
-  if root:IsA("Model") then
-    local ok,p=pcall(function() return root:GetPivot().Position end)
-    if ok then add("   pivot="..string.format("%.0f,%.0f,%.0f",p.X,p.Y,p.Z)) end
-  end
-  local ok,d=pcall(function() return root:GetDescendants() end)
-  if not ok or not d then return end
-  for _,c in ipairs(d) do
+  for _,d in ipairs(mount:GetDescendants()) do
     n=n+1
-    if n>cap then add("   ...more"); break end
-    local line="   "..rel(c,root,4).." "..pv(c)
-    if c:IsA("ProximityPrompt") then
-      line=line.." act="..tostring(c.ActionText).." obj="..tostring(c.ObjectText)
-    elseif c:IsA("ClickDetector") then
-      line=line.." click"
-    elseif c:IsA("BillboardGui") then
-      line=line.." billboard"
-    elseif c:IsA("StringValue") or c:IsA("NumberValue") or c:IsA("BoolValue") or c:IsA("IntValue") then
-      line=line.." ="..tostring(c.Value)
+    if n<=24 then
+      local ex=pos(d)
+      if d:IsA("VehicleSeat") or d:IsA("Seat") then
+        local ok,o=pcall(function() return d.Occupant and d.Occupant.Name or "none" end)
+        ex=ex.." occ="..tostring(ok and o or "?")
+      end
+      local a=attrs(d)
+      if a then ex=ex.." ["..a:sub(1,26).."]" end
+      add("  "..d.Name.."("..d.ClassName..")"..ex)
     end
-    add(line)
   end
+  if n>24 then add("  ... total="..n) end
 end
 
-local function scan()
-  add("Snowstorm="..tostring(WS:GetAttribute("WinterfallSnowstorm")).." Aurora="..tostring(WS:GetAttribute("WinterfallAurora")))
-  add("WSattr: "..attrs(WS))
-  local mobs=WS:FindFirstChild("Mobs")
-  if mobs then add("Mobs: "..vals(mobs,12)) end
-
-  add("== STORM PARTS ==")
-  for _,nm in ipairs({"WinterfallSnowfall","WinterfallSnowfallArena","WinterfallParticles"}) do
-    local o=WS:FindFirstChild(nm,true)
-    if o then add(nm.." -> "..rel(o,WS,4).." "..pv(o)) else add(nm..": none") end
+local mobs=WS:FindFirstChild("Mobs")
+if mobs then
+  local p={}
+  for _,m in ipairs(mobs:GetChildren()) do
+    local a=attrs(m)
+    p[#p+1]=m.Name.."("..m.ClassName..")"..(a and ("["..a:sub(1,28).."]") or "")
   end
-  local c=WS:FindFirstChild("WinterfallCrystal")
-  add("== CRYSTAL ==")
-  if c then desc(c,36) else add("no WinterfallCrystal") end
-
-  add("== ORBS ==")
-  local oc=0
-  for _,o in ipairs(WS:GetChildren()) do
-    local low=o.Name:lower()
-    if low:find("shadow",1,true) then
-      -- skip shadow orbs; they are always present and not relevant
-    elseif low:find("orb",1,true) or low:find("heal",1,true) or low:find("buff",1,true) then
-      oc=oc+1
-      if oc<=12 then add(o.Name.." "..pv(o).." kids: "..vals(o,6)) end
-    end
-  end
-  add("orbLike="..oc.." HealthBuffOrb="..tostring(WS:FindFirstChild("HealthBuffOrb")~=nil))
-  local hb=WS:FindFirstChild("HealthBuffOrb")
-  if hb then add("HB kids: "..vals(hb,8)) end
-
-  add("== CHAR ==")
-  local ch=LP.Character
-  if ch then
-    add("CharAttr: "..attrs(ch))
-    local hp=ch:FindFirstChild("HealthProperties")
-    if hp then add("HP: "..vals(hp,8)) else add("HP: none") end
-    local st=ch:FindFirstChild("Status")
-    if st then add("Status: "..vals(st,12)) else add("Status: none") end
-    local ca=ch:FindFirstChild("Collider")
-    if ca then add("Collider "..pv(ca)) end
-  end
-  add("PlrAttr: "..attrs(LP))
-
-  add("== GUI ==")
-  local pg=LP:FindFirstChild("PlayerGui")
-  if pg then
-    local mo=pg:FindFirstChild("MissionObjective")
-    if mo then
-      local texts={}
-      for _,d in ipairs(mo:GetDescendants()) do
-        if d:IsA("TextLabel") or d:IsA("TextButton") then
-          local t=string.gsub(tostring(d.Text),"\n"," ")
-          if #t>0 then texts[#texts+1]=t:sub(1,40) end
-        end
-      end
-      add("MissionObjective texts: "..table.concat(texts," | "))
-    end
-    local btns,txts={},{}
-    local d2=pg:GetDescendants()
-    for _,d in ipairs(d2) do
-      if d:IsA("TextButton") and d.Visible then
-        local t=string.gsub(tostring(d.Text),"\n"," ")
-        btns[#btns+1]=d.Name.." \""..t:sub(1,18).."\""
-      elseif (d:IsA("TextLabel")) and d.Visible then
-        local t=string.gsub(tostring(d.Text),"\n"," ")
-        local low=t:lower()
-        if low:find("heal",1,true) or low:find("frost",1,true) or low:find("crystal",1,true) or low:find("pulse",1,true) or low:find("storm",1,true) or low:find("snow",1,true) then
-          txts[#txts+1]=t:sub(1,40)
-        end
-      end
-    end
-    add("Buttons("..#btns.."): "..table.concat(btns," | "):sub(1,130))
-    add("BannerTexts: "..table.concat(txts," | "):sub(1,130))
-  end
-
-  add("== REMOTES ==")
-  local rem=RS:FindFirstChild("Remotes")
-  if rem then
-    local hs={}
-    for _,o in ipairs(rem:GetChildren()) do
-      local low=o.Name:lower()
-      if low:find("winterfall",1,true) or low:find("snowstorm",1,true) or low:find("crystal",1,true) or low:find("snowflake",1,true) or low:find("frostpulse",1,true) or low:find("heal",1,true) then
-        hs[#hs+1]=o.Name..":"..o.ClassName:sub(1,1)
-      end
-    end
-    add("hit="..#hs.." "..table.concat(hs,","):sub(1,130))
-  end
-  local ms=RS:FindFirstChild("MissionScripts")
-  local m58=ms and ms:FindFirstChild("58")
-  if m58 then add("MissionScripts.58: "..vals(m58,15)) end
+  add("Mobs: "..table.concat(p,", "))
 end
 
-local ok,err=pcall(scan)
-if not ok then add("ERR: "..tostring(err)) end
+local sk=PG and PG:FindFirstChild("KlausFinaleSkillCheck")
+add("SkillCheck: "..(sk and (sk.ClassName.." attr="..tostring(attrs(sk) or "none")) or "nil"))
+if sk then
+  local n=0
+  local function dump(d,dep)
+    if n>=40 then return end
+    n=n+1
+    local ex=""
+    if d:IsA("TextLabel") or d:IsA("TextButton") then
+      local ok,t=pcall(function() return d.Text end)
+      ex=" \""..tostring(ok and t or ""):sub(1,20).."\""
+    end
+    if d:IsA("GuiObject") then
+      local ok,r=pcall(function() return d.Rotation end)
+      local ok2,az=pcall(function() return d.AbsoluteRotation end)
+      ex=ex.." r="..string.format("%.1f",ok and r or 0)
+      if ok2 then ex=ex.."/az="..string.format("%.0f",az or 0) end
+      if not d.Visible then ex=ex.." H" end
+    end
+    local a=attrs(d)
+    if a then ex=ex.." ["..a:sub(1,22).."]" end
+    add(string.rep(" ",math.min(dep,3))..d.Name.."("..d.ClassName..")"..ex)
+    for _,c in ipairs(d:GetChildren()) do dump(c,dep+1) end
+  end
+  for _,c in ipairs(sk:GetChildren()) do dump(c,1) end
+  if n>=40 then add("  ... cap 40") end
+end
 
+local mg=PG and PG:FindFirstChild("MainGui")
+if mg then
+  local out,n={},0
+  local q,h={mg},1
+  while h<=#q and n<500 do
+    local o=q[h] h=h+1 n=n+1
+    local ok,ks=pcall(function() return o:GetChildren() end)
+    if ok then for _,c in ipairs(ks) do q[#q+1]=c end end
+    if o:IsA("GuiButton") then
+      local ok,t=pcall(function() return o.Text end)
+      local tx=tostring(ok and t or "")
+      if has(o.Name.." "..tx) and #out<14 then
+        out[#out+1]=o.Name.."("..o.ClassName..") \""..tx:sub(1,16).."\""
+      end
+    end
+  end
+  add("MainGui btn hit="..#out..": "..table.concat(out," | "))
+end
+
+local mo=PG and PG:FindFirstChild("MissionObjective")
+if mo then
+  local out,n={},0
+  local q,h={mo},1
+  while h<=#q and n<120 do
+    local o=q[h] h=h+1 n=n+1
+    local ok,ks=pcall(function() return o:GetChildren() end)
+    if ok then for _,c in ipairs(ks) do q[#q+1]=c end end
+    if o:IsA("TextLabel") or o:IsA("TextButton") then
+      local ok,t=pcall(function() return o.Text end)
+      local tx=tostring(ok and t or "")
+      if tx~="" and #out<10 then out[#out+1]=o.Name.."=\""..tx:sub(1,32).."\"" end
+    end
+  end
+  add("MOtxt: "..table.concat(out," ; "))
+end
+
+local ter=WS:FindFirstChild("Terrain")
+if ter then
+  local out={}
+  for _,c in ipairs(ter:GetChildren()) do
+    local low=c.Name:lower()
+    if low:find("klaus",1,true) or low:find("aim",1,true) then
+      local a=attrs(c)
+      out[#out+1]=c.Name.."("..c.ClassName..")"..pos(c)..(a and ("["..a:sub(1,20).."]") or "")
+    end
+  end
+  add("TerrainKA: "..table.concat(out,", "))
+end
+
+local rem=RS:FindFirstChild("Remotes")
+if rem then
+  local keys={"klaus","santa","present","gift","throw","reindeer","sleigh","north","ride","finale","claus","xmas","eventboss"}
+  local out={}
+  for _,c in ipairs(rem:GetChildren()) do
+    local low=c.Name:lower()
+    for i=1,#keys do
+      if low:find(keys[i],1,true) then
+        out[#out+1]=c.Name..":"..c.ClassName:sub(1,1)
+        break
+      end
+    end
+  end
+  add("Remotes hit="..#out)
+  for i=1,math.min(#out,40) do add("  "..out[i]) end
+end
+
+local ms=RS:FindFirstChild("MissionScripts")
+local m17=ms and ms:FindFirstChild("17")
+if m17 then
+  local out={}
+  for _,c in ipairs(m17:GetDescendants()) do
+    if #out<24 then out[#out+1]=c.Name..":"..c.ClassName:sub(1,1) end
+  end
+  add("MS17: "..table.concat(out,", "))
+end
+
+-- pages
 local pages,cur={},{}
 for i=1,#L do
   cur[#cur+1]=L[i]
-  if #cur>=21 then pages[#pages+1]=table.concat(cur,"\n") cur={} end
+  if #cur>=22 then pages[#pages+1]=table.concat(cur,"\n") cur={} end
 end
 if #cur>0 then pages[#pages+1]=table.concat(cur,"\n") end
 if #pages==0 then pages[1]="empty" end
